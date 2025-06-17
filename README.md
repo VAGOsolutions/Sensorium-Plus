@@ -9,6 +9,7 @@ This is a FastAPI-based chat API that provides streaming responses from an OpenA
 - Docker support
 - Environment variable configuration
 - CORS enabled
+- OpenAI-compatible message format
 
 ## Setup
 
@@ -34,13 +35,44 @@ The API will be available at `http://localhost:8000`
 
 ### Streaming Chat Endpoint
 
+The endpoint accepts a list of messages in OpenAI-compatible format:
+
 ```bash
-curl -X POST "http://localhost:8000/chat/stream" \
+curl -N -X POST "http://localhost:8000/chat/stream" \
      -H "Content-Type: application/json" \
-     -d '{"message": "Hello, how are you?"}'
+     -H "Accept: text/event-stream" \
+     -d '{
+       "messages": [
+         {"role": "system", "content": "You are a helpful AI assistant."},
+         {"role": "user", "content": "What is the capital of France?"}
+       ],
+       "model": "stelterlab/Mistral-Small-24B-Instruct-2501-AWQ",
+       "stream": true
+     }'
 ```
 
-The response will be streamed in Server-Sent Events (SSE) format.
+### Request Format
+
+```json
+{
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a helpful AI assistant."
+    },
+    {
+      "role": "user",
+      "content": "What is the capital of France?"
+    }
+  ],
+  "model": "stelterlab/Mistral-Small-24B-Instruct-2501-AWQ",
+  "stream": true
+}
+```
+
+- `messages`: Array of message objects with `role` and `content`
+- `model`: The model to use (defaults to "stelterlab/Mistral-Small-24B-Instruct-2501-AWQ")
+- `stream`: Whether to stream the response (defaults to true)
 
 ## API Documentation
 

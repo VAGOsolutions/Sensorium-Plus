@@ -1,7 +1,8 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from typing import AsyncGenerator
+from typing import List, Dict, Any
 import httpx
 import json
 import os
@@ -21,33 +22,30 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-class ChatRequest(BaseModel):
-    message: str
+class Message(BaseModel):
+    role: str
+    content: str
 
-@app.post("/chat/stream")
-async def chat_stream(request: ChatRequest) -> AsyncGenerator[str, None]:
-    """
-    Stream chat responses from the LLM API
-    """
+class ChatRequest(BaseModel):
+    messages: List[Message]
+    model: str = "stelterlab/Mistral-Small-24B-Instruct-2501-AWQ"
+    stream: bool = True
+
+async def generate_stream(request: ChatRequest):
     # Get API configuration from environment variables
-    api_url = os.getenv("LLM_API_URL", "http://localhost:11434/v1/chat/completions")
+    api_url = os.getenv("LLM_API_URL", "http://localhost:8000/v1/chat/completions")
     api_key = os.getenv("LLM_API_KEY", "")
-    
-    # System prompt
-    system_prompt = "You are a helpful AI assistant."
     
     # Prepare the request payload
     payload = {
-        "model": "llama2",  # or whatever model your API supports
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": request.message}
-        ],
-        "stream": True
+        "model": request.model,
+        "messages": [msg.dict() for msg in request.messages],
+        "stream": request.stream
     }
     
     headers = {
         "Content-Type": "application/json",
+        "Accept": "text/event-stream"
     }
     
     if api_key:
@@ -60,20 +58,26 @@ async def chat_stream(request: ChatRequest) -> AsyncGenerator[str, None]:
                     raise HTTPException(status_code=response.status_code, detail="LLM API request failed")
                 
                 async for line in response.aiter_lines():
-                    if line.startswith("data: "):
-                        data = line[6:]  # Remove "data: " prefix
-                        if data.strip() == "[DONE]":
-                            break
-                        try:
-                            chunk = json.loads(data)
-                            if "choices" in chunk and len(chunk["choices"]) > 0:
-                                content = chunk["choices"][0].get("delta", {}).get("content", "")
-                                if content:
-                                    yield f"data: {json.dumps({'content': content})}\n\n"
-                        except json.JSONDecodeError:
-                            continue
+                    if line:
+                        yield f"{line}\n"
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        error_message = f"data: {json.dumps({'error': str(e)})}\n\n"
+        yield error_message
+
+@app.post("/chat/stream")
+async def chat_stream(request: ChatRequest):
+    """
+    Stream chat responses from the LLM API
+    """
+    return StreamingResponse(
+        generate_stream(request),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )
 
 if __name__ == "__main__":
     import uvicorn
