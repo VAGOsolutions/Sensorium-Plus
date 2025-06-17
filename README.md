@@ -18,6 +18,7 @@ This is a FastAPI-based chat API that provides streaming responses from an OpenA
    ```
    LLM_API_URL=your_llm_api_url
    LLM_API_KEY=your_api_key
+   MODEL_NAME=your_full_llm_name
    ```
 
 ## Running with Docker
