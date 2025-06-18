@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Security, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -7,6 +7,7 @@ import httpx
 import json
 import os
 import logging
+from fastapi.security.api_key import APIKeyHeader, APIKey
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -56,6 +57,17 @@ app.add_middleware(
 FEW_SHOT_PATH = os.getenv("FEW_SHOT_PATH", "few_shot_prompt.json")
 with open(FEW_SHOT_PATH, "r", encoding="utf-8") as f:
     FEW_SHOT_MESSAGES = json.load(f)
+
+API_KEY = os.getenv("API_KEY")
+API_KEY_NAME = "Authorization"
+api_key_header = APIKeyHeader(name=API_KEY_NAME, auto_error=False)
+
+def get_api_key(api_key_header: str = Security(api_key_header)):
+    if API_KEY is None:
+        raise HTTPException(status_code=500, detail="API key not set in server.")
+    if api_key_header == API_KEY:
+        return api_key_header
+    raise HTTPException(status_code=401, detail="Invalid or missing API Key")
 
 class Message(BaseModel):
     role: str = Field(
@@ -171,7 +183,10 @@ async def generate_stream(request: ChatRequest):
     """,
     response_description="Streaming response in SSE format"
 )
-async def chat_stream(request: ChatRequest):
+async def chat_stream(
+    request: ChatRequest,
+    api_key: APIKey = Depends(get_api_key)
+):
     """
     Stream chat responses from the LLM API.
     
