@@ -44,7 +44,6 @@ curl -N -X POST "http://localhost:8000/chat/stream" \
      -H "Accept: text/event-stream" \
      -d '{
        "messages": [
-         {"role": "system", "content": "You are a helpful AI assistant."},
          {"role": "user", "content": "What is the capital of France?"}
        ],
        "model": "stelterlab/Mistral-Small-24B-Instruct-2501-AWQ",

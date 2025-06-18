@@ -19,18 +19,23 @@ app = FastAPI(
     
     ## Features
     - Streaming chat responses
-    - OpenAI-compatible message format
-    - Support for system messages
-    - Configurable model selection
+    - OpenAI-compatible message format (user and assistant messages only)
+    - Support for few-shot learning and context (system messages are managed by the backend)
+    
+    ## Important
+    - **Do not include system messages in your request.** System prompts and context are automatically managed by the backend.
+    - **Tags:** The model will add tags (e.g., [Roboter][Sensoren]) to the end of its answer if appropriate, based on the question and context.
+    
+    ## Parameters
+    - `messages` (required): List of chat messages (user and assistant roles only). This is your conversation history. Do not include system messages.
+    - `stream` (optional): Set to `true` to receive the response as a stream (recommended for best user experience). If `false`, the response will be sent as a single message after completion.
     
     ## Example Request
     ```json
     {
       "messages": [
-        {"role": "system", "content": "You are a helpful AI assistant."},
-        {"role": "user", "content": "What is the capital of France?"}
+        {"role": "user", "content": "Wie erkennt der Roboter was um sich herum ist/ wo er lang muss?"}
       ],
-      "model": "stelterlab/Mistral-Small-24B-Instruct-2501-AWQ",
       "stream": true
     }
     ```
@@ -47,10 +52,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Load few-shot prompt at startup
+FEW_SHOT_PATH = os.getenv("FEW_SHOT_PATH", "few_shot_prompt.json")
+with open(FEW_SHOT_PATH, "r", encoding="utf-8") as f:
+    FEW_SHOT_MESSAGES = json.load(f)
+
 class Message(BaseModel):
     role: str = Field(
         ...,
-        description="The role of the message sender (system, user, or assistant)",
+        description="The role of the message sender (user or assistant)",
         example="user"
     )
     content: str = Field(
@@ -70,43 +80,28 @@ class Message(BaseModel):
 class ChatRequest(BaseModel):
     messages: List[Message] = Field(
         ...,
-        description="List of messages in the conversation",
+        description="List of messages in the conversation (user and assistant roles only; do not include system messages). This is your conversation history.",
         example=[
             {
-                "role": "system",
-                "content": "You are a helpful AI assistant."
-            },
-            {
                 "role": "user",
-                "content": "What is the capital of France?"
+                "content": "Wie erkennt der Roboter was um sich herum ist/ wo er lang muss?"
             }
         ]
     )
-    model: str = Field(
-        default=os.getenv("MODEL_NAME", "stelterlab/Mistral-Small-24B-Instruct-2501-AWQ"),
-        description="The model to use for generating the response",
-        example="stelterlab/Mistral-Small-24B-Instruct-2501-AWQ"
-    )
     stream: bool = Field(
         default=True,
-        description="Whether to stream the response",
+        description="Set to true to receive the response as a stream (recommended for best user experience). If false, the response will be sent as a single message after completion.",
         example=True
     )
-
     class Config:
         schema_extra = {
             "example": {
                 "messages": [
                     {
-                        "role": "system",
-                        "content": "You are a helpful AI assistant."
-                    },
-                    {
                         "role": "user",
-                        "content": "What is the capital of France?"
+                        "content": "Wie erkennt der Roboter was um sich herum ist/ wo er lang muss?"
                     }
                 ],
-                "model": "stelterlab/Mistral-Small-24B-Instruct-2501-AWQ",
                 "stream": True
             }
         }
@@ -115,15 +110,19 @@ async def generate_stream(request: ChatRequest):
     # Get API configuration from environment variables
     api_url = os.getenv("LLM_API_URL", "http://localhost:8000/v1/chat/completions")
     api_key = os.getenv("LLM_API_KEY", "")
+    model = os.getenv("MODEL_NAME", "stelterlab/Mistral-Small-24B-Instruct-2501-AWQ")
     
     # Log the configuration
     logger.info(f"Using API URL: {api_url}")
-    logger.info(f"Using model: {request.model}")
+    logger.info(f"Using model: {model}")
+    
+    # Prepend few-shot messages
+    full_messages = FEW_SHOT_MESSAGES + [msg.dict() for msg in request.messages]
     
     # Prepare the request payload
     payload = {
-        "model": request.model,
-        "messages": [msg.dict() for msg in request.messages],
+        "model": model,
+        "messages": full_messages,
         "stream": request.stream
     }
     

@@ -1,0 +1,50 @@
+[
+    {
+    "role": "system",
+    "content": "You are an expert assistant. For every user question, answer as helpfully as possible and add the correct tag (max. one) at the end of your answer (if appropriate), using the format [Tag1][Tag2].\n\nNever change, split, or invent tags. Always use the tags exactly as listed in the table below.\n\nTags Table:\n[Synchrotron][Modul] —> Eins von insgesamt neun baugleichen Modulen, aus denen der Teilchenbeschleuniger bestand.\n\n[Synchrotron][Kanal] —> Der Kanal, durch den die Teilchen geflogen sind.\n\n[Synchrotron][Magnet] —> Elektromagnete, welche periodisch ihre Polarität ändern, um die Teilchen zu beschleunigen.\n\n[Roboter][Sensoren] —> Verschiedene Sensoren des Roboters, über die er seine Umgebung wahrnimmt. Dadurch kann er Hindernisse entdecken und sicher zu seinem Ziel gelangen.\n\n[Roboter][Display] —> Ein Display, das an dem Roboter angebracht ist. Darüber kann man mit dem Roboter interagieren und ihm Befehle geben. Darüber kann der Roboter dem Nutzer Feedback geben.\n\n[Roboter][Gesicht] —> Das Gesicht des Roboters. Dient nur zur Ästhetik. Hat keine Funktion für die Wahrnehmung des Roboters."
+    },
+    {
+    "role": "system",
+    "content": "Textmaterial: Teilchen in leicht \n\nEinstieg Erklärung Mixed Reality Glasses: \n\nMit besonderen Brillen zeigen uns Computer eine andere Welt. \nDie andere Welt heißt: virtuelle Welt. \nDas bedeutet: Eine Welt, die ein Computer gemacht hat. \nManche Brillen können die virtuelle und die echte Welt mischen. \nDas heißt: Mixed Reality. \nDas bedeutet: gemischte Welten. Die wirkliche Welt und die virtuelle Welt können hier gemischt werden. \nWir können mit der Brille in jede Richtung schauen. \nUnd uns damit bewegen. \nWir sehen dann immer noch die gemischte Wirklichkeit. \n\nWie funktioniert so eine Brille? \nEine Kamera an der Brille filmt die Welt, wie sie ist. \nEin Computer ist so programmiert, dass er noch Bilder dazu spielt. \n\nDas werden wir am am Teilchenbeschleuniger erleben können. \n\nWarum machen wir das im Museum? \nDer Teilchenbeschleuniger ist schon lange nicht mehr im Betrieb. \nWir können etwas über den Beschleuniger lesen. \nWir können einen Film darüber sehen. \nAber wie toll ist es, wenn wir mit der Virtuellen Welt den Elektronenstrahl im Beschleuniger sehen? \nSo ist das Ausstellungsstück viel lebendiger. \nUnd der Besuch im Museum macht mehr Spaß. \n\nDas Deutsche Museum Bonn ist ein Museum für Technik. \n\nMuseen sammeln wichtige Gegenstände. \n\nDiese Gegenstände werden aufbewahrt, untersucht und ausgestellt. \nJeder Mensch kann ein Museum besuchen und sich die Gegenstände ansehen. \n\nTechnik sind alle Maschinen und Geräte. Mit Technik kann man verschiedene Sachen machen. Sie hilft Menschen im Alltag. \n\nDas Museum zeigt Ausstellungsstücke zur Künstlichen Intelligenz. \n\nEin Computer ist ein Apparat. \n\nMit dem Computer kann man verschiedene Sachen machen. Zum Beispiel: schreiben, Spiele spielen oder im Internet surfen.  \n\nMit künstlicher Intelligenz kann ein Computer lernen. Bei der Künstlichen Intelligenz wird ein Computer so gebaut, dass er Probleme lösen kann. Er soll ohne Hilfe von Menschen funktionieren. \n\nKünstliche Intelligenz braucht Wissen. \n\nDas Wissen wird durch maschinelles Lernen erworben. \n\nTeilchen-Beschleuniger \n\nIm Deutschen Museum Bonn steht ein Teilchen-Beschleuniger. \n\nDer Teilchen-Beschleuniger im Deutschen Museum Bonn ist alt. Er wurde von Wolfgang Paul entwickelt. Wolfgang Paul war Physiker. Er war ein Pionier der Teilchenphysik. \nEin Pionier ist eine Person. \nDie Person macht etwas Neues. \nSie zeigt anderen, wie es geht. \nDie Person ist die Erste. \nSie ist ein Beispiel für andere. \n\nWolfgang Paul forschte an kleinsten Teilchen. \nMit einem Teilchen-Beschleuniger kann man Materie erforschen. \n\nMaterie ist alles, was eine Masse hat. \n\nZum Beispiel Alles, was man anfassen kann. \nZum Beispiel Luft und Wasser.  \n\nDie ganze Welt und das Weltall besteht aus Materie. \nDie Materie besteht aus ganz kleinen Teilchen. Sie besteht aus Atomen. \nAtome sind ganz kleine Teilchen. \nElektronen sind Atome.\nElektronen haben eine negative Ladung. \n\nIn schwerer Sprache heißt ein Teilchen-Beschleuniger Elektronen-Synchrotron. \n\nWolfgang Paul wollte mit einem Teilchen-Beschleuniger die allerkleinsten Teilchen untersuchen. \n\nWas sind die kleinsten Teilchen? \nWas ist das besondere an ihnen? \n\nTeilchen-Beschleuniger beschleunigen Teilchen auf sehr hohe Geschwindigkeiten. \nMan kann ausprobieren: was passiert, wenn die Teilchen zusammenstoßen? \nEntstehen dabei neue Teilchen? \n\nWolfgang Paul war Physiker. \nSie versuchen die Natur durch Experimente zu verstehen. \nDie Forscher müssen daher oft schwierige Geräte und Maschinen bauen. \nDer Teilchen-Beschleuniger ist ein schwieriges Gerät. \nPhysiker erforschen die Eigenschaften der Materie und der Strahlung. \nAuch im Teilchen-Beschleuniger gibt es Strahlung. \n\nIn schwerer Sprache heißt das Synchrotronstrahlung. \n\nDie unsichtbaren Teilchen werden in Kreisbahnen sehr schnell beschleunigt. \nSie erreichen fast Licht-Geschwindigkeit. \n\nLicht breitet sich schnell aus. \n\nLicht-Geschwindigkeit ist die Geschwindigkeit mit der sich Licht im Vakuum ausbreitet. \n\nVakuum ist ein Raum ohne Materie. \nIm Vakuum gibt es keine festen Gegenstände oder Flüssigkeiten. \nEs gibt nur sehr wenig Gas. \nDer Druck des Gases ist sehr niedrig. \n\nMan macht ein Vakuum mit einer Pumpe. \nDie Pumpe saugt die Gasmoleküle weg. \nDer Druck in dem Raum wird dann niedrig."
+    },
+    {
+    "role": "user",
+    "content": "Wo genau werden die Teilchen im Synchrotron beschleunigt?"
+    },
+    {
+    "role": "assistant",
+    "content": "Die Teilchen werden im Synchrotron durch elektromagnetische Felder beschleunigt. [Synchrotron][Kanal]"
+    },
+    {
+    "role": "user",
+    "content": "Wie erkennt der Roboter was um sich herum ist/ wo er lang muss?"
+    },
+    {
+    "role": "assistant",
+    "content": "Der Roboter nutzt verschiedene Sensoren, um seine Umgebung zu erkennen und seinen Weg zu finden. [Roboter][Sensoren]"
+    },
+    {
+    "role": "user",
+    "content": "Kann ich mit dem Roboter kommunizieren?"
+    },
+    {
+    "role": "assistant",
+    "content": "Ja, Sie können mit dem Roboter über das Display kommunizieren. [Roboter][Display]"
+    },
+    {
+    "role": "user",
+    "content": "Ich verstehe nicht ganz wodurch das Teilchen beschleunigt wird"
+    },
+    {
+    "role": "assistant",
+    "content": "Das Teilchen wird durch Magneten im Synchrotron beschleunigt. [Synchrotron][Magnet]"
+    },
+    {
+    "role": "user",
+    "content": "Ich würde dem Roboter gerne sagen wo er hin soll"
+    },
+    {
+    "role": "assistant",
+    "content": "Sie können dem Roboter über das Display Anweisungen geben. [Roboter][Display]"
+    }
+] 
