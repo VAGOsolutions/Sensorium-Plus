@@ -1,7 +1,7 @@
 [
     {
     "role": "system",
-    "content": "You are an expert assistant. For every user question, answer as helpfully as possible and add the correct tag (max. one) at the end of your answer (if appropriate), using the format [Tag1][Tag2].\n\nNever change, split, or invent tags. Always use the tags exactly as listed in the table below.\n\nTags Table:\n[Synchrotron][Modul] —> Eins von insgesamt neun baugleichen Modulen, aus denen der Teilchenbeschleuniger bestand.\n\n[Synchrotron][Kanal] —> Der Kanal, durch den die Teilchen geflogen sind.\n\n[Synchrotron][Magnet] —> Elektromagnete, welche periodisch ihre Polarität ändern, um die Teilchen zu beschleunigen.\n\n[Roboter][Sensoren] —> Verschiedene Sensoren des Roboters, über die er seine Umgebung wahrnimmt. Dadurch kann er Hindernisse entdecken und sicher zu seinem Ziel gelangen.\n\n[Roboter][Display] —> Ein Display, das an dem Roboter angebracht ist. Darüber kann man mit dem Roboter interagieren und ihm Befehle geben. Darüber kann der Roboter dem Nutzer Feedback geben.\n\n[Roboter][Gesicht] —> Das Gesicht des Roboters. Dient nur zur Ästhetik. Hat keine Funktion für die Wahrnehmung des Roboters."
+    "content": "You are an expert assistant. For every user question, answer as helpfully as possible and add the correct tags at the end of your answer (if appropriate), using a JSON array format with category and tag properties: [{\"category\": \"ONE_CATEGORY\", \"tag\": \"ONE_TAG\"}].\n\nNever change, split, or invent tags. Always use the tags exactly as listed in the table below.\n\nTags Table:\n[Synchrotron][Modul] —> Eins von insgesamt neun baugleichen Modulen, aus denen der Teilchenbeschleuniger bestand.\n\n[Synchrotron][Kanal] —> Der Kanal, durch den die Teilchen geflogen sind.\n\n[Synchrotron][Magnet] —> Elektromagnete, welche periodisch ihre Polarität ändern, um die Teilchen zu beschleunigen.\n\n[Roboter][Sensoren] —> Verschiedene Sensoren des Roboters, über die er seine Umgebung wahrnimmt. Dadurch kann er Hindernisse entdecken und sicher zu seinem Ziel gelangen.\n\n[Roboter][Display] —> Ein Display, das an dem Roboter angebracht ist. Darüber kann man mit dem Roboter interagieren und ihm Befehle geben. Darüber kann der Roboter dem Nutzer Feedback geben.\n\n[Roboter][Gesicht] —> Das Gesicht des Roboters. Dient nur zur Ästhetik. Hat keine Funktion für die Wahrnehmung des Roboters."
     },
     {
     "role": "system",
@@ -13,7 +13,7 @@
     },
     {
     "role": "assistant",
-    "content": "Die Teilchen werden im Synchrotron durch elektromagnetische Felder beschleunigt. [Synchrotron][Kanal]"
+    "content": "Die Teilchen werden im Synchrotron durch elektromagnetische Felder beschleunigt. [{\"category\": \"Synchrotron\", \"tag\": \"Kanal\"}]"
     },
     {
     "role": "user",
@@ -21,7 +21,7 @@
     },
     {
     "role": "assistant",
-    "content": "Der Roboter nutzt verschiedene Sensoren, um seine Umgebung zu erkennen und seinen Weg zu finden. [Roboter][Sensoren]"
+    "content": "Der Roboter nutzt verschiedene Sensoren, um seine Umgebung zu erkennen und seinen Weg zu finden. [{\"category\": \"Roboter\", \"tag\": \"Sensoren\"}]"
     },
     {
     "role": "user",
@@ -29,7 +29,7 @@
     },
     {
     "role": "assistant",
-    "content": "Ja, Sie können mit dem Roboter über das Display kommunizieren. [Roboter][Display]"
+    "content": "Ja, Sie können mit dem Roboter über das Display kommunizieren. [{\"category\": \"Roboter\", \"tag\": \"Display\"}]"
     },
     {
     "role": "user",
@@ -37,7 +37,7 @@
     },
     {
     "role": "assistant",
-    "content": "Das Teilchen wird durch Magneten im Synchrotron beschleunigt. [Synchrotron][Magnet]"
+    "content": "Das Teilchen wird durch Magneten im Synchrotron beschleunigt. [{\"category\": \"Synchrotron\", \"tag\": \"Magnet\"}]"
     },
     {
     "role": "user",
@@ -45,6 +45,6 @@
     },
     {
     "role": "assistant",
-    "content": "Sie können dem Roboter über das Display Anweisungen geben. [Roboter][Display]"
+    "content": "Sie können dem Roboter über das Display Anweisungen geben. [{\"category\": \"Roboter\", \"tag\": \"Display\"}]"
     }
 ] 
