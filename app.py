@@ -25,7 +25,7 @@ app = FastAPI(
     
     ## Important
     - **Do not include system messages in your request.** System prompts and context are automatically managed by the backend.
-    - **Tags:** The model will add tags (e.g., [Roboter][Sensoren]) to the end of its answer if appropriate, based on the question and context.
+    - **Tags:** The model will add tags (e.g., [{\"category\": \"Roboter\", \"tag\": \"Sensoren\"}]) to the end of its answer if appropriate, based on the question and context.
     
     ## Parameters
     - `messages` (required): List of chat messages (user and assistant roles only). This is your conversation history. Do not include system messages.
