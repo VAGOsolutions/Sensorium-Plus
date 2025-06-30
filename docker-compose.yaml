@@ -1,0 +1,17 @@
+services:
+  api:
+    build: .
+    container_name: chat-api
+    env_file:
+      - .env
+    ports:
+      - "8000:8000"          # expose HTTPS on standard port 443
+    volumes:
+      - ./certs/ip-selfsigned.crt:/root/ip-selfsigned.crt:ro
+      - ./certs/ip-selfsigned.key:/root/ip-selfsigned.key:ro
+    command: >
+      uvicorn app:app
+      --host 0.0.0.0 --port 8000
+      --ssl-keyfile  /certs/ip-selfsigned.key
+      --ssl-certfile /certs/ip-selfsigned.crt
+    restart: unless-stopped
