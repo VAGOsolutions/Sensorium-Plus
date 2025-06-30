@@ -28,8 +28,7 @@ This is a FastAPI-based chat API that provides streaming responses from an OpenA
 Build and run the container:
 
 ```bash
-docker build -t chat-api .
-docker run -p 8000:8000 --env-file .env chat-api
+docker-compose up -d
 ```
 
 ## API Key Authentication
@@ -42,7 +41,7 @@ All requests require an API key. Set your API key in the `.env` file as `API_KEY
 Example:
 
 ```bash
-curl -N -X POST "http://localhost:8000/chat/stream" \
+curl -N -X POST "https://localhost:8000/chat/stream" \
   -H "Content-Type: application/json" \
   -H "Accept: text/event-stream" \
   -H "Authorization: your_secret_key_here" \
@@ -80,5 +79,5 @@ The endpoint accepts a list of messages in OpenAI-compatible format (user and as
 ## API Documentation
 
 Once the server is running, you can access the OpenAPI documentation at:
-- Swagger UI: `http://localhost:8000/docs`
-- ReDoc: `http://localhost:8000/redoc` 
+- Swagger UI: `https://localhost:8000/docs`
+- ReDoc: `https://localhost:8000/redoc` 
