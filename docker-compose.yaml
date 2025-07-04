@@ -1,5 +1,3 @@
-version: "3.7"
-
 services:
   api:
     build: .
@@ -14,6 +12,4 @@ services:
     command: >
       uvicorn app:app
       --host 0.0.0.0 --port 8000
-      --ssl-keyfile  /certs/ip-selfsigned.key
-      --ssl-certfile /certs/ip-selfsigned.crt
     restart: unless-stopped

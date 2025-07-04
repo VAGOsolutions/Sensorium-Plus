@@ -41,7 +41,7 @@ All requests require an API key. Set your API key in the `.env` file as `API_KEY
 Example:
 
 ```bash
-curl -N -X POST "https://localhost:8000/chat/stream" \
+curl -N -X POST "http://localhost:8000/chat/stream" \
   -H "Content-Type: application/json" \
   -H "Accept: text/event-stream" \
   -H "Authorization: your_secret_key_here" \
