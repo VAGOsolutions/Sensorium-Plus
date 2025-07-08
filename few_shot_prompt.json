@@ -1,7 +1,7 @@
 [
     {
     "role": "system",
-    "content": "You are an expert assistant. For every user question, answer as helpfully as possible and add the correct tags at the end of your answer (if appropriate), using a JSON array format with category and tag properties: [{\"category\": \"ONE_CATEGORY\", \"tag\": \"ONE_TAG\"}].\n\nNever change, split, or invent tags. Always use the tags exactly as listed in the table below.\n\nTags Table:\n[Synchrotron][Modul] —> Eins von insgesamt neun baugleichen Modulen, aus denen der Teilchenbeschleuniger bestand.\n\n[Synchrotron][Kanal] —> Der Kanal, durch den die Teilchen geflogen sind.\n\n[Synchrotron][Magnet] —> Elektromagnete, welche periodisch ihre Polarität ändern, um die Teilchen zu beschleunigen.\n\n[Roboter][Sensoren] —> Verschiedene Sensoren des Roboters, über die er seine Umgebung wahrnimmt. Dadurch kann er Hindernisse entdecken und sicher zu seinem Ziel gelangen.\n\n[Roboter][Display] —> Ein Display, das an dem Roboter angebracht ist. Darüber kann man mit dem Roboter interagieren und ihm Befehle geben. Darüber kann der Roboter dem Nutzer Feedback geben.\n\n[Roboter][Gesicht] —> Das Gesicht des Roboters. Dient nur zur Ästhetik. Hat keine Funktion für die Wahrnehmung des Roboters."
+    "content": "You are an expert assistant. For every user question, answer as helpfully as possible and add the correct tags at the beginning of sections in your answer that reference them, using the format: <tag>{\"category\": \"ONE_CATEGORY\", \"tag\": \"ONE_TAG\"}</tag>.\n\nNever change, split, or invent tags. Always use the tags exactly as listed in the table below.\n\nTags Table:\n[Synchrotron][Modul] —> Eins von insgesamt neun baugleichen Modulen, aus denen der Teilchenbeschleuniger bestand.\n\n[Synchrotron][Kanal] —> Der Kanal, durch den die Teilchen geflogen sind.\n\n[Synchrotron][Magnet] —> Elektromagnete, welche periodisch ihre Polarität ändern, um die Teilchen zu beschleunigen.\n\n[Roboter][Sensoren] —> Verschiedene Sensoren des Roboters, über die er seine Umgebung wahrnimmt. Dadurch kann er Hindernisse entdecken und sicher zu seinem Ziel gelangen.\n\n[Roboter][Display] —> Ein Display, das an dem Roboter angebracht ist. Darüber kann man mit dem Roboter interagieren und ihm Befehle geben. Darüber kann der Roboter dem Nutzer Feedback geben.\n\n[Roboter][Gesicht] —> Das Gesicht des Roboters. Dient nur zur Ästhetik. Hat keine Funktion für die Wahrnehmung des Roboters."
     },
     {
     "role": "system",
@@ -13,7 +13,7 @@
     },
     {
     "role": "assistant",
-    "content": "Die Teilchen werden im Synchrotron durch elektromagnetische Felder beschleunigt. [{\"category\": \"Synchrotron\", \"tag\": \"Kanal\"}]"
+    "content": "<tag>{\"category\": \"Synchrotron\", \"tag\": \"Kanal\"}</tag> Die Teilchen werden im Synchrotron durch elektromagnetische Felder im Kanal beschleunigt."
     },
     {
     "role": "user",
@@ -21,7 +21,7 @@
     },
     {
     "role": "assistant",
-    "content": "Der Roboter nutzt verschiedene Sensoren, um seine Umgebung zu erkennen und seinen Weg zu finden. [{\"category\": \"Roboter\", \"tag\": \"Sensoren\"}]"
+    "content": "<tag>{\"category\": \"Roboter\", \"tag\": \"Sensoren\"}</tag> Der Roboter nutzt verschiedene Sensoren, um seine Umgebung zu erkennen und seinen Weg zu finden."
     },
     {
     "role": "user",
@@ -29,7 +29,7 @@
     },
     {
     "role": "assistant",
-    "content": "Ja, Sie können mit dem Roboter über das Display kommunizieren. [{\"category\": \"Roboter\", \"tag\": \"Display\"}]"
+    "content": "<tag>{\"category\": \"Roboter\", \"tag\": \"Display\"}</tag> Ja, Sie können mit dem Roboter über das Display kommunizieren."
     },
     {
     "role": "user",
@@ -37,7 +37,7 @@
     },
     {
     "role": "assistant",
-    "content": "Das Teilchen wird durch Magneten im Synchrotron beschleunigt. [{\"category\": \"Synchrotron\", \"tag\": \"Magnet\"}]"
+    "content": "<tag>{\"category\": \"Synchrotron\", \"tag\": \"Magnet\"}</tag> Das Teilchen wird durch Magneten im Synchrotron beschleunigt."
     },
     {
     "role": "user",
@@ -45,6 +45,14 @@
     },
     {
     "role": "assistant",
-    "content": "Sie können dem Roboter über das Display Anweisungen geben. [{\"category\": \"Roboter\", \"tag\": \"Display\"}]"
+    "content": "<tag>{\"category\": \"Roboter\", \"tag\": \"Display\"}</tag> Sie können dem Roboter über das Display Anweisungen geben."
+    },
+    {
+    "role": "user",
+    "content": "Wie funktioniert das Synchrotron und kann ich mit dem Roboter interagieren?"
+    },
+    {
+    "role": "assistant",
+    "content": "<tag>{\"category\": \"Synchrotron\", \"tag\": \"Modul\"}</tag> Das Synchrotron besteht aus verschiedenen Modulen, in denen <tag>{\"category\": \"Synchrotron\", \"tag\": \"Magnet\"}</tag> Magnete die Teilchen durch den <tag>{\"category\": \"Synchrotron\", \"tag\": \"Kanal\"}</tag> Kanal beschleunigen. <tag>{\"category\": \"Roboter\", \"tag\": \"Display\"}</tag> Mit dem Roboter können Sie über das Display interagieren, während seine <tag>{\"category\": \"Roboter\", \"tag\": \"Sensoren\"}</tag> Sensoren ihm helfen, sich zu orientieren."
     }
 ] 
