@@ -16,12 +16,19 @@ logger = logging.getLogger(__name__)
 app = FastAPI(
     title="Chat API",
     description="""
-    A streaming chat API compatible with OpenAI's format. This API provides streaming responses from an LLM API.
+    A streaming chat API compatible with OpenAI's format with audience-aware response adaptation. This API provides streaming responses from an LLM API, tailored to different audience profiles.
     
     ## Features
     - Streaming chat responses
     - OpenAI-compatible message format (user and assistant messages only)
+    - **Audience-aware responses** - adapt language and complexity based on target audience
     - Support for few-shot learning and context (system messages are managed by the backend)
+    
+    ## Audience Profiles
+    - `children` (6-12 years): Simple, fun explanations with easy words and analogies
+    - `students` (13-18 years): Educational content with moderate technical terms
+    - `adults` (19+ years): Professional, concise explanations (default)
+    - `experts` (professionals): Technical precision with professional terminology
     
     ## Important
     - **Do not include system messages in your request.** System prompts and context are automatically managed by the backend.
@@ -30,6 +37,7 @@ app = FastAPI(
     ## Parameters
     - `messages` (required): List of chat messages (user and assistant roles only). This is your conversation history. Do not include system messages.
     - `stream` (optional): Set to `true` to receive the response as a stream (recommended for best user experience). If `false`, the response will be sent as a single message after completion.
+    - `audience_profile` (optional): Target audience profile for response adaptation. Defaults to 'adults'.
     
     ## Example Request
     ```json
@@ -37,7 +45,8 @@ app = FastAPI(
       "messages": [
         {"role": "user", "content": "Wie erkennt der Roboter was um sich herum ist/ wo er lang muss?"}
       ],
-      "stream": true
+      "stream": true,
+      "audience_profile": "children"
     }
     ```
     """,
@@ -53,10 +62,33 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Load few-shot prompt at startup
-FEW_SHOT_PATH = os.getenv("FEW_SHOT_PATH", "few_shot_prompt.json")
-with open(FEW_SHOT_PATH, "r", encoding="utf-8") as f:
-    FEW_SHOT_MESSAGES = json.load(f)
+# Load few-shot prompts for different audience profiles
+def load_few_shot_messages(profile: str = "adults") -> List[Dict]:
+    """Load few-shot messages based on audience profile"""
+    profile_files = {
+        "children": "few_shot_children.json",
+        "students": "few_shot_students.json",
+        "adults": "few_shot_prompt.json",    # Default file
+        "experts": "few_shot_experts.json"
+    }
+    
+    # Get the appropriate file path
+    filename = profile_files.get(profile, "few_shot_prompt.json")
+    filepath = os.getenv("FEW_SHOT_PATH", filename)
+    
+    # If specific profile file doesn't exist, fall back to default
+    if not os.path.exists(filepath) and filepath != "few_shot_prompt.json":
+        filepath = "few_shot_prompt.json"
+    
+    try:
+        with open(filepath, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        logger.error(f"Few-shot file not found: {filepath}")
+        return []  # Return empty list if file not found
+
+# Load default few-shot messages at startup (for backwards compatibility)
+DEFAULT_FEW_SHOT_MESSAGES = load_few_shot_messages("adults")
 
 API_KEY = os.getenv("API_KEY")
 API_KEY_NAME = "Authorization"
@@ -105,6 +137,11 @@ class ChatRequest(BaseModel):
         description="Set to true to receive the response as a stream (recommended for best user experience). If false, the response will be sent as a single message after completion.",
         example=True
     )
+    audience_profile: str = Field(
+        default="adults",
+        description="Target audience profile for response adaptation. Options: 'children' (6-12 years), 'students' (13-18 years), 'adults' (19+ years), 'experts' (professionals). Defaults to 'adults'.",
+        example="adults"
+    )
     class Config:
         schema_extra = {
             "example": {
@@ -114,7 +151,8 @@ class ChatRequest(BaseModel):
                         "content": "Wie erkennt der Roboter was um sich herum ist/ wo er lang muss?"
                     }
                 ],
-                "stream": True
+                "stream": True,
+                "audience_profile": "adults"
             }
         }
 
@@ -127,9 +165,13 @@ async def generate_stream(request: ChatRequest):
     # Log the configuration
     logger.info(f"Using API URL: {api_url}")
     logger.info(f"Using model: {model}")
+    logger.info(f"Using audience profile: {request.audience_profile}")
+    
+    # Load appropriate few-shot messages based on audience profile
+    few_shot_messages = load_few_shot_messages(request.audience_profile)
     
     # Prepend few-shot messages
-    full_messages = FEW_SHOT_MESSAGES + [msg.dict() for msg in request.messages]
+    full_messages = few_shot_messages + [msg.dict() for msg in request.messages]
     
     # Prepare the request payload
     payload = {
@@ -149,26 +191,120 @@ async def generate_stream(request: ChatRequest):
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     
-    try:
-        async with httpx.AsyncClient() as client:
-            async with client.stream("POST", api_url, json=payload, headers=headers) as response:
-                if response.status_code != 200:
-                    error_detail = f"LLM API request failed with status {response.status_code}"
-                    try:
-                        error_body = await response.text()
-                        error_detail += f": {error_body}"
-                    except:
-                        pass
-                    logger.error(error_detail)
-                    raise HTTPException(status_code=response.status_code, detail=error_detail)
+    max_retries = 3
+    for attempt in range(max_retries):
+        try:
+            logger.info(f"Attempt {attempt + 1}/{max_retries} - Attempting to create httpx.AsyncClient...")
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                logger.info(f"Making POST request to {api_url}")
+                async with client.stream("POST", api_url, json=payload, headers=headers) as response:
+                    logger.info(f"Received response with status: {response.status_code}")
+                    
+                    if response.status_code != 200:
+                        error_detail = f"LLM API request failed with status {response.status_code}"
+                        try:
+                            error_body = await response.text()
+                            error_detail += f": {error_body}"
+                            logger.error(f"Error response body: {error_body}")
+                        except Exception as read_error:
+                            logger.error(f"Failed to read error response body: {str(read_error)}")
+                            pass
+                        logger.error(error_detail)
+                        
+                        # Retry on 5xx server errors, but not on 4xx client errors
+                        if response.status_code >= 500 and attempt < max_retries - 1:
+                            logger.info(f"Server error {response.status_code} - will retry in attempt {attempt + 2}")
+                            continue
+                        else:
+                            raise HTTPException(status_code=response.status_code, detail=error_detail)
+                    
+                    logger.info("Starting to stream response lines...")
+                    line_count = 0
+                    async for line in response.aiter_lines():
+                        line_count += 1
+                        if line_count % 10 == 0:  # Log every 10th line to avoid spam
+                            logger.debug(f"Streamed {line_count} lines so far...")
+                        
+                        if line:
+                            yield f"{line}\n"
+                            
+                    logger.info(f"Successfully streamed {line_count} lines")
+                    return  # Success - exit the retry loop
+                    
+        except httpx.TimeoutException as e:
+            error_msg = f"Request timeout after 30 seconds: {str(e)}"
+            logger.error(f"Timeout error in generate_stream (attempt {attempt + 1}/{max_retries}): {error_msg}")
+            
+            if attempt < max_retries - 1:
+                logger.info(f"Retrying due to timeout - attempt {attempt + 2}/{max_retries}")
+                continue
+            else:
+                error_message = f"data: {json.dumps({'error': error_msg, 'error_type': 'timeout', 'attempts': max_retries})}\n\n"
+                yield error_message
+                return
                 
-                async for line in response.aiter_lines():
-                    if line:
-                        yield f"{line}\n"
-    except Exception as e:
-        error_message = f"data: {json.dumps({'error': str(e)})}\n\n"
-        logger.error(f"Error in generate_stream: {str(e)}")
-        yield error_message
+        except httpx.ConnectError as e:
+            error_msg = f"Connection error to LLM API: {str(e)}"
+            logger.error(f"Connection error in generate_stream (attempt {attempt + 1}/{max_retries}): {error_msg}")
+            
+            if attempt < max_retries - 1:
+                logger.info(f"Retrying due to connection error - attempt {attempt + 2}/{max_retries}")
+                continue
+            else:
+                error_message = f"data: {json.dumps({'error': error_msg, 'error_type': 'connection', 'attempts': max_retries})}\n\n"
+                yield error_message
+                return
+                
+        except httpx.ReadTimeout as e:
+            error_msg = f"Read timeout while streaming response: {str(e)}"
+            logger.error(f"Read timeout error in generate_stream (attempt {attempt + 1}/{max_retries}): {error_msg}")
+            
+            if attempt < max_retries - 1:
+                logger.info(f"Retrying due to read timeout - attempt {attempt + 2}/{max_retries}")
+                continue
+            else:
+                error_message = f"data: {json.dumps({'error': error_msg, 'error_type': 'read_timeout', 'attempts': max_retries})}\n\n"
+                yield error_message
+                return
+                
+        except httpx.HTTPStatusError as e:
+            error_msg = f"HTTP error {e.response.status_code}: {str(e)}"
+            logger.error(f"HTTP status error in generate_stream (attempt {attempt + 1}/{max_retries}): {error_msg}")
+            
+            # Retry on 5xx server errors, but not on 4xx client errors
+            if e.response.status_code >= 500 and attempt < max_retries - 1:
+                logger.info(f"Retrying due to server error {e.response.status_code} - attempt {attempt + 2}/{max_retries}")
+                continue
+            else:
+                error_message = f"data: {json.dumps({'error': error_msg, 'error_type': 'http_status', 'attempts': attempt + 1})}\n\n"
+                yield error_message
+                return
+                
+        except json.JSONDecodeError as e:
+            # Don't retry JSON decode errors - these are likely code issues
+            error_msg = f"JSON decode error in payload: {str(e)}"
+            logger.error(f"JSON error in generate_stream (attempt {attempt + 1}/{max_retries}): {error_msg}")
+            logger.error(f"Problematic payload: {payload}")
+            error_message = f"data: {json.dumps({'error': error_msg, 'error_type': 'json_decode', 'attempts': attempt + 1})}\n\n"
+            yield error_message
+            return
+            
+        except Exception as e:
+            # Log the full traceback for unexpected errors
+            import traceback
+            error_msg = f"Unexpected error: {str(e)}"
+            logger.error(f"Unexpected error in generate_stream (attempt {attempt + 1}/{max_retries}): {error_msg}")
+            logger.error(f"Full traceback: {traceback.format_exc()}")
+            logger.error(f"Request details - URL: {api_url}, Model: {model}, Stream: {request.stream}")
+            logger.error(f"Headers: {headers}")
+            
+            if attempt < max_retries - 1:
+                logger.info(f"Retrying due to unexpected error - attempt {attempt + 2}/{max_retries}")
+                continue
+            else:
+                error_message = f"data: {json.dumps({'error': error_msg, 'error_type': 'unexpected', 'details': str(e), 'attempts': max_retries})}\n\n"
+                yield error_message
+                return
 
 @app.post("/chat/stream", 
     response_class=StreamingResponse,
