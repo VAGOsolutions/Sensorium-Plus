@@ -153,3 +153,4 @@ All responses include contextual tags for content categorization:
 ```
 <tag>{"category": "Roboter", "tag": "Sensoren"}</tag> The robot employs multi-sensor fusion SLAM (Simultaneous Localization and Mapping) technology. Primary sensors include: 2D/3D LiDAR for environmental scanning and obstacle detection, RGB-D cameras providing visual odometry, IMU (Inertial Measurement Unit) supplying attitude and acceleration data...
 ```
+Test
