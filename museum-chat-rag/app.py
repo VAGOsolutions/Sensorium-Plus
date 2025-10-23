@@ -8,6 +8,10 @@ import json
 import os
 import logging
 from fastapi.security.api_key import APIKeyHeader, APIKey
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
 
 # RAG imports
 import chromadb
@@ -39,7 +43,7 @@ app = FastAPI(
     - `messages` (required): List of chat messages (user and assistant roles only)
     - `stream` (optional): Set to `true` for streaming responses (recommended)
     - `audience_profile` (optional): Target audience profile for response adaptation
-    - `use_rag` (optional): Enable/disable RAG functionality (default: true)
+    - `use_rag` (optional): Enable RAG functionality (default: true)
     
     ## Example Request
     ```json
@@ -121,7 +125,7 @@ def load_few_shot_messages(profile: str = "adults") -> List[Dict]:
         logger.error(f"Few-shot file not found: {filepath}")
         return []  # Return empty list if file not found
 
-# Load default few-shot messages at startup (for backwards compatibility)
+# Load default few-shot messages at startup
 DEFAULT_FEW_SHOT_MESSAGES = load_few_shot_messages("adults")
 
 def search_documents(query: str, audience_profile: str = "adults", n_results: int = 3) -> List[Dict]:
@@ -178,7 +182,7 @@ api_key_header = APIKeyHeader(name=API_KEY_NAME, auto_error=False)
 
 def get_api_key(api_key_header: str = Security(api_key_header)):
     if API_KEY is None:
-        raise HTTPException(status_code=500, detail="API key not set in server.")
+        raise HTTPException(status_code=500, detail="API key not set.")
     if api_key_header == API_KEY:
         return api_key_header
     raise HTTPException(status_code=401, detail="Invalid or missing API Key")
@@ -245,9 +249,9 @@ class ChatRequest(BaseModel):
 
 async def generate_stream(request: ChatRequest):
     # Get API configuration from environment variables
-    api_url = os.getenv("LLM_API_URL", "http://localhost:8000/v1/chat/completions")
-    api_key = os.getenv("LLM_API_KEY", "")
-    model = os.getenv("MODEL_NAME", "stelterlab/Mistral-Small-24B-Instruct-2501-AWQ")
+    api_url = os.getenv("LLM_API_URL")
+    api_key = os.getenv("LLM_API_KEY")
+    model = os.getenv("MODEL_NAME")
     
     # Log the configuration
     logger.info(f"Using API URL: {api_url}")
@@ -496,4 +500,4 @@ async def startup_event():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000) 
+    uvicorn.run(app, host="0.0.0.0", port=8888) 
