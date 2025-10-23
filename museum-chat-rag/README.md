@@ -18,7 +18,7 @@ A chat API with RAG (Retrieval-Augmented Generation) capabilities for museum vis
 - `adults` (19+ years): Professional, concise explanations (default)
 - `experts` (professionals): Technical precision with professional terminology
 
-## System Architecture
+## System Workflow
 
 ```
 User Query → Document Retrieval → Few-shot Examples → System Prompt → LLM → Tagged Response
