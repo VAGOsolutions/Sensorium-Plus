@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
 Museum Chat API with RAG System using Ollama
-使用Ollama的博物馆聊天API与RAG系统
 """
 
 from fastapi import FastAPI, HTTPException, Security, Depends
@@ -214,17 +213,43 @@ async def generate_stream(request: ChatRequest):
     logger.info("Using Ollama with qwen:4b model")
     logger.info(f"Using audience profile: {request.audience_profile}")
     
-    # Create a simple system message based on audience profile
-    system_messages = {
-        "children": "You are a friendly museum assistant who explains scientific concepts to children aged 6-12 in simple and fun language.",
-        "students": "You are an educational museum assistant who provides moderate technical explanations to students aged 13-18.",
-        "adults": "You are a professional museum assistant who provides accurate and concise explanations to adult visitors.",
-        "experts": "You are a technical expert museum assistant who provides precise technical details to professionals."
-    }
+    # Load few-shot examples for the audience profile
+    few_shot_messages = load_few_shot_messages(request.audience_profile)
+    logger.info(f"Loaded {len(few_shot_messages) if few_shot_messages else 0} few-shot messages for {request.audience_profile} profile")
+    
+    # Build system prompt with few-shot examples
+    system_content = ""
+    if few_shot_messages:
+        # Extract system content from first few-shot message if it exists
+        for msg in few_shot_messages:
+            if msg.get("role") == "system":
+                system_content = msg.get("content", "")
+                break
+    
+    # If no system content found in few-shot, create basic one
+    if not system_content:
+        basic_system_messages = {
+            "children": "You are a friendly museum assistant who explains scientific concepts to children aged 6-12 in simple and fun language. Always add correct tags to your responses using format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
+            "students": "You are an educational museum assistant who provides moderate technical explanations to students aged 13-18. Always add correct tags to your responses using format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
+            "adults": "You are a professional museum assistant who provides accurate and concise explanations to adult visitors. Always add correct tags to your responses using format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
+            "experts": "You are a technical expert museum assistant who provides precise technical details to professionals. Always add correct tags to your responses using format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>"
+        }
+        system_content = basic_system_messages.get(request.audience_profile, basic_system_messages["adults"])
+    
+    # Add few-shot examples to system prompt
+    if few_shot_messages:
+        system_content += "\n\nHere are some examples of how to respond:\n"
+        for msg in few_shot_messages:
+            if msg.get("role") == "user":
+                system_content += f"\nUser: {msg.get('content', '')}"
+            elif msg.get("role") == "assistant":
+                system_content += f"\nAssistant: {msg.get('content', '')}"
+        
+        logger.info(f"Added {len(few_shot_messages)} few-shot examples to system prompt for {request.audience_profile} profile")
     
     system_message = {
         "role": "system",
-        "content": system_messages.get(request.audience_profile, system_messages["adults"])
+        "content": system_content
     }
     
     # Add RAG context if enabled
@@ -254,16 +279,8 @@ async def generate_stream(request: ChatRequest):
             else:
                 logger.info("No relevant documents found for RAG context")
     
-    # Load few-shot examples for the audience profile
-    few_shot_messages = load_few_shot_messages(request.audience_profile)
-    
-    # Build messages: system message + few-shot examples + user messages
+    # Build messages: system message + user messages
     full_messages = [system_message]
-    
-    # Add few-shot examples if available
-    if few_shot_messages:
-        full_messages.extend(few_shot_messages)
-        logger.info(f"Added {len(few_shot_messages)} few-shot examples for {request.audience_profile} profile")
     
     # Add RAG context if available
     if rag_context:
