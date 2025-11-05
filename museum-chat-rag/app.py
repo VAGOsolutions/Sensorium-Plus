@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """
-Museum Chat API with RAG System using Ollama
+Museum Chat API with RAG
 """
 
-from fastapi import FastAPI, HTTPException, Security, Depends
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Dict, Any, Optional
 import json
 import os
 import logging
-from fastapi.security.api_key import APIKeyHeader, APIKey
 from dotenv import load_dotenv
 import httpx
 import asyncio
+from contextlib import asynccontextmanager
 
 # Load environment variables from .env file
 load_dotenv()
@@ -22,36 +22,58 @@ load_dotenv()
 # RAG imports
 import chromadb
 from chromadb.config import Settings
-from sentence_transformers import SentenceTransformer, CrossEncoder
+from sentence_transformers import SentenceTransformer
 import numpy as np
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifespan context manager for startup and shutdown events"""
+    # Startup
+    logger.info("Starting Museum Chat API with RAG...")
+    
+    # Load configuration from environment
+    llm_api_url = os.getenv("LLM_API_URL", "https://85x4uzv8e6h2up-8000.proxy.runpod.net")
+    model_name = os.getenv("MODEL_NAME", "Qwen/Qwen3-4B-AWQ")
+    logger.info(f"LLM API URL: {llm_api_url}")
+    logger.info(f"Model Name: {model_name}")
+    
+    # Initialize RAG system
+    vector_store, embedding_model = initialize_rag_system()
+    
+    # Preload few-shot messages
+    few_shot_cache = preload_few_shot_messages()
+    
+    # Store in app.state for sharing across requests
+    app.state.shared = AppState(
+        vector_store=vector_store,
+        embedding_model=embedding_model,
+        llm_api_url=llm_api_url,
+        model_name=model_name,
+        few_shot_cache=few_shot_cache
+    )
+    
+    logger.info("App state initialized successfully")
+    
+    yield
+    
+    # Shutdown
+    logger.info("Shutting down Museum Chat API...")
+
 app = FastAPI(
-    title="Museum Chat API with RAG (Ollama)",
+    lifespan=lifespan,
+    title="Museum Chat API",
     description="""
-    A streaming chat API with RAG (Retrieval-Augmented Generation) capabilities for museum visitors. 
-    Uses Ollama with qwen:4b model for local LLM inference.
-    
-    ## Features
-    - **RAG-Enhanced Responses**: Retrieves relevant documents to provide accurate answers
-    - **Streaming chat responses**: Real-time response streaming
-    - **Audience-aware adaptation**: Tailored responses for different visitor groups
-    - **Local LLM**: Uses Ollama with qwen:4b model running locally
-    
-    ## Audience Profiles
-    - `children` (6-12 years): Simple, fun explanations with easy words and analogies
-    - `students` (13-18 years): Educational content with moderate technical terms
-    - `adults` (19+ years): Professional, concise explanations (default)
-    - `experts` (professionals): Technical precision with professional terminology
+    A streaming chat API with RAG capabilities for museum visitors. 
     
     ## Parameters
     - `messages` (required): List of chat messages (user and assistant roles only)
-    - `stream` (optional): Set to `true` for streaming responses (recommended)
-    - `audience_profile` (optional): Target audience profile for response adaptation
-    - `use_rag` (optional): Enable RAG functionality (default: true)
+    - `stream` (optional): Set to `true` for streaming responses
+    - `audience` (optional): Target audience profile for response adaptation (default: 'adults')
+    - `rag` (optional): Enable RAG functionality (default: true)
     """,
     version="2.2.0"
 )
@@ -65,19 +87,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Initialize RAG components
-vector_store = None
-embedding_model = None
-cross_encoder = None
-
-# Ollama configuration
-OLLAMA_BASE_URL = "http://localhost:11434"
-OLLAMA_MODEL = "qwen:4b"
-
-def initialize_rag_system():
-    """Initialize RAG system components"""
-    global vector_store, embedding_model, cross_encoder
+# Pydantic model for shared state
+class AppState(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
     
+    vector_store: Any = None
+    embedding_model: Any = None
+    llm_api_url: str
+    model_name: str
+    few_shot_cache: Dict[str, List[Dict]] = {}
+
+def initialize_rag_system() -> tuple:
+    """Initialize RAG system components and return them"""
     try:
         # Initialize vector store
         vector_store = chromadb.PersistentClient(
@@ -88,17 +109,24 @@ def initialize_rag_system():
         # Initialize embedding model
         embedding_model = SentenceTransformer('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')
         
-        # Initialize cross-encoder for reranking
-        cross_encoder = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')
-        
         logger.info("RAG system initialized successfully")
+        return vector_store, embedding_model
         
     except Exception as e:
         logger.error(f"Failed to initialize RAG system: {e}")
-        # Continue without RAG if initialization fails
-        vector_store = None
-        embedding_model = None
-        cross_encoder = None
+        return None, None
+
+def preload_few_shot_messages() -> Dict[str, List[Dict]]:
+    """Preload all few-shot messages at startup"""
+    profiles = ["children", "students", "adults", "experts"]
+    cache = {}
+    
+    for profile in profiles:
+        messages = load_few_shot_messages(profile)
+        cache[profile] = messages
+        logger.info(f"Preloaded {len(messages)} messages for {profile}")
+    
+    return cache
 
 # Load few-shot prompts for different audience profiles
 def load_few_shot_messages(profile: str = "adults") -> List[Dict]:
@@ -118,12 +146,15 @@ def load_few_shot_messages(profile: str = "adults") -> List[Dict]:
             return data if isinstance(data, list) else []
     except FileNotFoundError:
         logger.error(f"Few-shot file not found: {filepath}")
-        return []  # Return empty list if file not found
+        return []
+    except json.JSONDecodeError as e:
+        logger.error(f"Invalid JSON in {filepath}: {e}")
+        return []
+    except Exception as e:
+        logger.error(f"Error loading {filepath}: {e}")
+        return []
 
-# Load default few-shot messages at startup
-DEFAULT_FEW_SHOT_MESSAGES = load_few_shot_messages("adults")
-
-def search_documents(query: str, audience_profile: str = "adults", n_results: int = 3) -> List[Dict]:
+def search_documents(query: str, vector_store: Any, embedding_model: Any, audience_profile: str = "adults", n_results: int = 3) -> List[Dict]:
     """Search for relevant documents using RAG"""
     if not vector_store or not embedding_model:
         return []
@@ -139,7 +170,6 @@ def search_documents(query: str, audience_profile: str = "adults", n_results: in
         query_embedding = embedding_model.encode([query])
         
         # Search for similar documents
-        # For now, search all documents regardless of audience_profile
         results = collection.query(
             query_embeddings=query_embedding.tolist(),
             n_results=n_results
@@ -174,48 +204,37 @@ def search_documents(query: str, audience_profile: str = "adults", n_results: in
         logger.error(f"Error searching documents: {e}")
         return []
 
-API_KEY = os.getenv("API_KEY")
-API_KEY_NAME = "Authorization"
-
-api_key_header = APIKeyHeader(name=API_KEY_NAME, auto_error=False)
-
-def get_api_key(api_key_header: str = Security(api_key_header)):
-    if API_KEY is None:
-        raise HTTPException(status_code=500, detail="API key not set.")
-    if api_key_header == API_KEY:
-        return api_key_header
-    else:
-        raise HTTPException(status_code=403, detail="Could not validate credentials")
 
 class Message(BaseModel):
     role: str = Field(..., description="Role of the message sender (user or assistant)")
     content: str = Field(..., description="Content of the message")
 
 class ChatRequest(BaseModel):
-    messages: List[Message] = Field(..., description="List of chat messages")
-    stream: bool = Field(default=True, description="Enable streaming responses")
-    audience_profile: str = Field(default="adults", description="Target audience profile")
-    use_rag: bool = Field(default=True, description="Enable RAG functionality")
-    
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "example": {
                 "messages": [
                     {"role": "user", "content": "How does the robot work?"}
                 ],
                 "stream": True,
-                "audience_profile": "adults"
+                "audience": "adults"
             }
         }
-
-async def generate_stream(request: ChatRequest):
-    # Use Ollama instead of external API
-    logger.info("Using Ollama with qwen:4b model")
-    logger.info(f"Using audience profile: {request.audience_profile}")
+    )
     
-    # Load few-shot examples for the audience profile
-    few_shot_messages = load_few_shot_messages(request.audience_profile)
-    logger.info(f"Loaded {len(few_shot_messages) if few_shot_messages else 0} few-shot messages for {request.audience_profile} profile")
+    messages: List[Message] = Field(..., description="List of chat messages")
+    stream: bool = Field(default=True, description="Enable streaming responses")
+    audience: str = Field(default="adults", description="Target audience profile")
+    rag: bool = Field(default=True, description="Enable RAG functionality")
+
+async def generate_stream(request: ChatRequest, app_state: AppState):
+    # Use RunPod model endpoint
+    logger.info("Using RunPod model endpoint")
+    logger.info(f"Using audience profile: {request.audience}")
+    
+    # Get few-shot examples from cache
+    few_shot_messages = app_state.few_shot_cache.get(request.audience, [])
+    logger.info(f"Using {len(few_shot_messages)} cached few-shot messages for {request.audience} profile")
     
     # Build system prompt with few-shot examples
     system_content = ""
@@ -234,7 +253,7 @@ async def generate_stream(request: ChatRequest):
             "adults": "You are a professional museum assistant who provides accurate and concise explanations to adult visitors. Always add correct tags to your responses using format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
             "experts": "You are a technical expert museum assistant who provides precise technical details to professionals. Always add correct tags to your responses using format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>"
         }
-        system_content = basic_system_messages.get(request.audience_profile, basic_system_messages["adults"])
+        system_content = basic_system_messages.get(request.audience, basic_system_messages["adults"])
     
     # Add few-shot examples to system prompt
     if few_shot_messages:
@@ -245,16 +264,16 @@ async def generate_stream(request: ChatRequest):
             elif msg.get("role") == "assistant":
                 system_content += f"\nAssistant: {msg.get('content', '')}"
         
-        logger.info(f"Added {len(few_shot_messages)} few-shot examples to system prompt for {request.audience_profile} profile")
+        logger.info(f"Added {len(few_shot_messages)} few-shot examples to system prompt for {request.audience} profile")
     
     system_message = {
         "role": "system",
         "content": system_content
     }
     
-    # Add RAG context if enabled
+    # Add RAG context when enabled
     rag_context = ""
-    if request.use_rag:
+    if request.rag:
         # Get the last user message for RAG search
         user_messages = [msg for msg in request.messages if msg.role == "user"]
         if user_messages:
@@ -264,7 +283,9 @@ async def generate_stream(request: ChatRequest):
             # Search for relevant documents
             retrieved_docs = search_documents(
                 query=last_user_message,
-                audience_profile=request.audience_profile,
+                vector_store=app_state.vector_store,
+                embedding_model=app_state.embedding_model,
+                audience_profile=request.audience,
                 n_results=3
             )
             
@@ -293,40 +314,45 @@ async def generate_stream(request: ChatRequest):
     # Add user messages
     full_messages.extend([msg.model_dump() for msg in request.messages])
     
-    # Convert messages to Ollama format
-    ollama_messages = []
-    for msg in full_messages:
-        ollama_messages.append({
+    # Convert messages to API format
+    api_messages = []
+    for i, msg in enumerate(full_messages):
+        content = msg["content"]
+        
+        # Always add /nothink prefix to the last user message to disable thinking process
+        if msg["role"] == "user" and i == len(full_messages) - 1:
+            content = "/nothink " + content
+            logger.info("Added /nothink prefix to disable model thinking process")
+        
+        api_messages.append({
             "role": msg["role"],
-            "content": msg["content"]
+            "content": content
         })
     
-    # Prepare Ollama request
-    ollama_payload = {
-        "model": OLLAMA_MODEL,
-        "messages": ollama_messages,
+    # Prepare RunPod API request (OpenAI-compatible format)
+    api_payload = {
+        "model": app_state.model_name,  # Pin the model name
+        "messages": api_messages,
         "stream": request.stream,
-        "options": {
-            "temperature": 0.7,
-            "top_p": 0.9,
-            "max_tokens": 512
-        }
+        "temperature": 0.7,
+        "top_p": 0.9,
+        "max_tokens": 512
     }
     
-    logger.info(f"Making request to Ollama with {len(ollama_messages)} messages")
-    logger.info(f"Ollama payload: {json.dumps(ollama_payload, indent=2, ensure_ascii=False)}")
+    logger.info(f"Making request to RunPod with {len(api_messages)} messages")
+    logger.info(f"RunPod payload: {json.dumps(api_payload, indent=2, ensure_ascii=False)}")
     
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
             async with client.stream(
                 "POST", 
-                f"{OLLAMA_BASE_URL}/api/chat", 
-                json=ollama_payload
+                f"{app_state.llm_api_url}/v1/chat/completions", 
+                json=api_payload
             ) as response:
-                logger.info(f"Ollama response status: {response.status_code}")
+                logger.info(f"RunPod response status: {response.status_code}")
                 
                 if response.status_code != 200:
-                    error_detail = f"Ollama API request failed with status {response.status_code}"
+                    error_detail = f"RunPod API request failed with status {response.status_code}"
                     try:
                         error_body = await response.text()
                         error_detail += f": {error_body}"
@@ -334,88 +360,96 @@ async def generate_stream(request: ChatRequest):
                     except Exception as read_error:
                         logger.error(f"Failed to read error response body: {str(read_error)}")
                     
-                    error_message = f"data: {json.dumps({'error': error_detail, 'error_type': 'ollama_error'})}\n\n"
+                    error_message = f"data: {json.dumps({'error': error_detail, 'error_type': 'runpod_error'})}\n\n"
                     yield error_message
                     return
                 
-                logger.info("Streaming Ollama response...")
+                logger.info("Streaming RunPod response...")
                 full_response = ""
                 async for line in response.aiter_lines():
                     if line.strip():
                         try:
-                            data = json.loads(line)
-                            if "message" in data and "content" in data["message"]:
-                                content = data["message"]["content"]
-                                if content:
-                                    full_response += content
+                            # Handle SSE format: "data: {...}"
+                            if line.startswith("data: "):
+                                line = line[6:]  # Remove "data: " prefix
                             
-                            # Check if this is the final message
-                            if data.get("done", False):
+                            if line == "[DONE]":
                                 # Send the complete response
                                 if full_response:
                                     sse_data = json.dumps({"content": full_response})
                                     yield f"data: {sse_data}\n\n"
                                 break
+                            
+                            data = json.loads(line)
+                            
+                            # Handle OpenAI-compatible streaming format
+                            if "choices" in data and len(data["choices"]) > 0:
+                                delta = data["choices"][0].get("delta", {})
+                                content = delta.get("content", "")
+                                if content:
+                                    full_response += content
+                                    # Stream each chunk immediately
+                                    sse_data = json.dumps({"content": content})
+                                    yield f"data: {sse_data}\n\n"
+                            
+                            # Check if this is the final message
+                            if data.get("choices", [{}])[0].get("finish_reason"):
+                                # Final chunk already sent, just break
+                                break
                                 
                         except json.JSONDecodeError:
                             continue
                 
-                logger.info("Ollama response completed successfully")
+                logger.info("RunPod response completed successfully")
         
     except httpx.TimeoutException as e:
-        error_msg = f"Ollama request timeout: {str(e)}"
-        logger.error(f"Ollama timeout: {error_msg}")
-        error_message = f"data: {json.dumps({'error': error_msg, 'error_type': 'ollama_timeout'})}\n\n"
+        error_msg = f"RunPod request timeout: {str(e)}"
+        logger.error(f"RunPod timeout: {error_msg}")
+        error_message = f"data: {json.dumps({'error': error_msg, 'error_type': 'runpod_timeout'})}\n\n"
         yield error_message
     except httpx.ConnectError as e:
-        error_msg = f"Ollama connection error: {str(e)}"
-        logger.error(f"Ollama connection error: {error_msg}")
-        error_message = f"data: {json.dumps({'error': error_msg, 'error_type': 'ollama_connection'})}\n\n"
+        error_msg = f"RunPod connection error: {str(e)}"
+        logger.error(f"RunPod connection error: {error_msg}")
+        error_message = f"data: {json.dumps({'error': error_msg, 'error_type': 'runpod_connection'})}\n\n"
         yield error_message
     except Exception as e:
-        error_msg = f"Ollama generation failed: {str(e)}"
-        logger.error(f"Ollama error: {error_msg}")
-        error_message = f"data: {json.dumps({'error': error_msg, 'error_type': 'ollama_error'})}\n\n"
+        error_msg = f"RunPod generation failed: {str(e)}"
+        logger.error(f"RunPod error: {error_msg}")
+        error_message = f"data: {json.dumps({'error': error_msg, 'error_type': 'runpod_error'})}\n\n"
         yield error_message
 
 @app.get("/")
 async def root():
-    return {"message": "Museum Chat API with RAG (Ollama)", "version": "2.2.0"}
+    return {"message": "Museum Chat API with RAG", "version": "2.2.0"}
 
 @app.get("/health")
-async def health():
+async def health(request: Request):
+    """health check endpoint"""
+    state = request.app.state.shared
     return {
         "status": "healthy",
-        "rag_system": "enabled" if vector_store is not None else "disabled",
-        "ollama": "enabled",
-        "model": OLLAMA_MODEL,
-        "version": "2.2.0"
+        "version": "2.2.0",
+        "llm": {
+            "provider": "runpod",
+            "endpoint": state.llm_api_url,
+            "model": state.model_name,
+            "ready": True
+        },
+        "rag": {
+            "enabled": state.vector_store is not None,
+            "vector_store": state.vector_store is not None,
+            "embedding_model": state.embedding_model is not None
+        }
     }
 
 @app.post("/chat/stream")
-async def chat_stream(request: ChatRequest, api_key: APIKey = Depends(get_api_key)):
+async def chat_stream(request_body: ChatRequest, request: Request):
+    state = request.app.state.shared
     return StreamingResponse(
-        generate_stream(request),
+        generate_stream(request_body, state),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"}
     )
-
-@app.get("/rag/status")
-async def rag_status(api_key: APIKey = Depends(get_api_key)):
-    return {
-        "rag_enabled": vector_store is not None,
-        "embedding_model_ready": embedding_model is not None,
-        "cross_encoder_ready": cross_encoder is not None,
-        "vector_store_ready": vector_store is not None,
-        "ollama_ready": True,
-        "ollama_model": OLLAMA_MODEL
-    }
-
-@app.on_event("startup")
-async def startup_event():
-    """Initialize RAG system on startup"""
-    logger.info("Starting Museum Chat API with RAG (Ollama)...")
-    initialize_rag_system()
 
 if __name__ == "__main__":
     import uvicorn
