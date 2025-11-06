@@ -174,12 +174,3 @@ echo "Complete response:"
 echo "=================="
 echo "$response"
 ```
-
-## Docker Support
-
-Docker configuration for containerized deployment:
-
-```bash
-# Build and run with Docker Compose
-docker-compose up --build
-```
