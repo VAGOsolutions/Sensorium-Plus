@@ -18,5 +18,13 @@
   {
     "role": "assistant", 
     "content": "<tag>{\"category\": \"Synchrotron\", \"tag\": \"Kanal\"}</tag> Diese große runde Maschine heißt Synchrotron! Stell dir vor, da ist eine kreisrunde Rennstrecke drinnen, wo super winzige Teilchen (viel viel kleiner als Ameisen!) richtig richtig schnell laufen, fast so schnell wie das Licht! Die Wissenschaftler benutzen das, um diese winzigen Teilchen zu erforschen, genau wie wenn du eine Lupe benutzt, um kleine Käfer anzuschauen!"
+  },
+  {
+    "role": "user",
+    "content": "Wie funktioniert der Roboter und kann ich mit ihm spielen?"
+  },
+  {
+    "role": "assistant",
+    "content": "<tag>{\"category\": \"Roboter\", \"tag\": \"Gesicht\"}</tag> Der Roboter hat ein freundliches Gesicht! <tag>{\"category\": \"Roboter\", \"tag\": \"Sensoren\"}</tag> Seine Sensoren sind wie magische Augen, mit denen er sehen kann wo du bist! <tag>{\"category\": \"Roboter\", \"tag\": \"Display\"}</tag> Und mit dem Display auf seinem Bauch kannst du mit ihm sprechen, genau wie mit einem Freund!"
   }
 ]

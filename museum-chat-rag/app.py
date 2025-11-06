@@ -73,7 +73,7 @@ app = FastAPI(
     - `messages` (required): List of chat messages (user and assistant roles only)
     - `stream` (optional): Set to `true` for streaming responses
     - `audience` (optional): Target audience profile for response adaptation (default: 'adults')
-    - `rag` (optional): Enable RAG functionality (default: true)
+    - `rag` (optional): Enable RAG functionality (default: false)
     """,
     version="2.2.0"
 )
@@ -225,7 +225,7 @@ class ChatRequest(BaseModel):
     messages: List[Message] = Field(..., description="List of chat messages")
     stream: bool = Field(default=True, description="Enable streaming responses")
     audience: str = Field(default="adults", description="Target audience profile")
-    rag: bool = Field(default=True, description="Enable RAG functionality")
+    rag: bool = Field(default=False, description="Enable RAG functionality")
 
 async def generate_stream(request: ChatRequest, app_state: AppState):
     # Use RunPod model endpoint
