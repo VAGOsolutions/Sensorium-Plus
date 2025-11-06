@@ -2,9 +2,11 @@
 
 A chat API with RAG (Retrieval-Augmented Generation) capabilities for museum visitors, using RunPod hosted Qwen model for LLM inference.
 
+RAG component is not functional yet.
+
 ## Features
 
-- **RAG-Enhanced Responses**: Retrieves relevant documents to provide accurate answers
+- **RAG-Enhanced Responses**: Retrieves relevant documents to provide accurate answers (tbd)
 - **Streaming chat responses**: Real-time response streaming
 - **Audience adaptation**: Tailored responses for different visitor groups
 - **Few-shot learning**: Dynamic few-shot examples based on audience profile
@@ -20,7 +22,7 @@ A chat API with RAG (Retrieval-Augmented Generation) capabilities for museum vis
 ## System Workflow
 
 ```
-User Query → Document Retrieval → Few-shot Examples → System Prompt → LLM → Tagged Response
+User Query → Document Retrieval (when RAG is enabled) → Few-shot Examples → System Prompt → LLM → Tagged Response
 ```
 
 ## API Endpoints
@@ -30,15 +32,16 @@ User Query → Document Retrieval → Few-shot Examples → System Prompt → LL
 All endpoints are open access currently, no authentication required.
 
 ### POST `/chat/stream`
-Streaming chat endpoint with RAG capabilities.
 
 **Parameters:**
+
 - `messages` (required): List of chat messages
 - `stream` (optional): Enable streaming responses (default: true)
 - `audience` (optional): Target audience profile (default: "adults")
-- `rag` (optional): Enable RAG functionality (default: true)
+- `rag` (optional): Enable RAG functionality (default: false)
 
 **Example Request:**
+
 ```json
 {
   "messages": [
@@ -46,19 +49,22 @@ Streaming chat endpoint with RAG capabilities.
   ],
   "stream": true,
   "audience": "children",
-  "rag": true
+  "rag": false
 }
 ```
 
 **Example Response (streaming):**
+
 ```
 data: {"content": "<tag>{\"category\": \"Roboter\", \"tag\": \"Sensoren\"}</tag> Der Roboter nutzt verschiedene Sensoren, um seine Umgebung zu erkennen..."}
 ```
 
 ### GET `/health`
+
 Health check endpoint that returns the status of all system components.
 
 **Example Response:**
+
 ```json
 {
   "status": "healthy",
@@ -80,62 +86,52 @@ Health check endpoint that returns the status of all system components.
 ## Setup and Installation
 
 ### Prerequisites
+
 - Python 3.13+
 - uv package manager
 
 ### Installation
 
 1. **Install dependencies:**
+
 ```bash
 uv sync
 ```
 
 2. **Start the API server:**
+
 ```bash
-LLM_API_URL=https://your-runpod-endpoint.proxy.runpod.net \
-MODEL_NAME=Qwen/Qwen3-4B-AWQ \
 uv run python app.py
 ```
 
 The API will be available at `http://localhost:8888`
 
-## Configuration
-
-### Environment Variables
-Set the following environment variables or create a `.env` file:
-```
-LLM_API_URL=https://your-runpod-endpoint.proxy.runpod.net
-MODEL_NAME=Qwen/Qwen3-4B-AWQ
-```
-
-**Note**: No API key is required. The endpoint is open access.
-
 ### Few-shot Examples
+
 The system uses different few-shot examples based on audience profile:
+
 - `few_shot_children.json` - Examples for children (6-12 years)
 - `few_shot_students.json` - Examples for students (13-18 years)
 - `few_shot_prompt.json` - Examples for adults (19+ years)
 - `few_shot_experts.json` - Examples for experts (professionals)
 
-### RAG Configuration
-- **Vector Database**: ChromaDB (persistent storage in `./chroma_db`)
-- **Embedding Model**: `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`
-- **Similarity Threshold**: 25.0 (ChromaDB distance)
-
-## Response Format
+### Response Format
 
 All responses include structured tags in the format:
+
 ```
 <tag>{"category": "CATEGORY", "tag": "TAG"}</tag>
 ```
 
 Available categories and tags:
+
 - **Synchrotron**: Modul, Kanal, Magnet
 - **Roboter**: Sensoren, Display, Gesicht
 
 ## Development
 
 ### Project Structure
+
 ```
 museum-chat-rag/
 ├── app.py                 # Main FastAPI application
@@ -149,7 +145,8 @@ museum-chat-rag/
 
 ### Testing
 
-**Basic test:**
+**Basic streaming test:**
+
 ```bash
 curl -X POST "http://localhost:8888/chat/stream" \
   -H "Content-Type: application/json" \
@@ -161,16 +158,21 @@ curl -X POST "http://localhost:8888/chat/stream" \
   }'
 ```
 
-**With RAG enabled:**
+**Collect complete response (non-streaming output):**
+
 ```bash
-curl -X POST "http://localhost:8888/chat/stream" \
+response=$(curl -s -X POST "http://localhost:8888/chat/stream" \
   -H "Content-Type: application/json" \
   -d '{
-    "messages": [{"role": "user", "content": "Welche Roboter gibt es im Museum?"}],
+    "messages": [{"role": "user", "content": "Was ist ein Roboter?"}],
     "stream": true,
     "audience": "children",
-    "rag": true
-  }'
+    "rag": false
+  }' | grep '^data: ' | sed 's/^data: //' | jq -r '.content // empty' | tr -d '\n')
+
+echo "Complete response:"
+echo "=================="
+echo "$response"
 ```
 
 ## Docker Support
@@ -181,4 +183,3 @@ Docker configuration for containerized deployment:
 # Build and run with Docker Compose
 docker-compose up --build
 ```
-
