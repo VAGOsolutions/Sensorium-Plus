@@ -71,7 +71,7 @@ The system uses different few-shot examples based on audience profile:
 - `few_shot_prompt.json` - Examples for adults (19+ years)
 - `few_shot_experts.json` - Examples for experts (professionals)
 
-### Testing
+### Testing Examples
 
 **Basic streaming test:**
 
