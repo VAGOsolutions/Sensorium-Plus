@@ -30,7 +30,7 @@ User Query → Document Retrieval (when RAG is enabled) → Few-shot Examples �
 
 ### Prerequisites
 
-- Python 3.13+
+- Python 3.11+
 - uv package manager
 
 ### Installation
