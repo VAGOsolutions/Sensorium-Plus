@@ -248,10 +248,10 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
     # If no system content found in few-shot, create basic one
     if not system_content:
         basic_system_messages = {
-            "children": "You are a friendly museum assistant who explains scientific concepts to children aged 6-12 in simple and fun language. Always add correct tags to your responses using format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
-            "students": "You are an educational museum assistant who provides moderate technical explanations to students aged 13-18. Always add correct tags to your responses using format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
-            "adults": "You are a professional museum assistant who provides accurate and concise explanations to adult visitors. Always add correct tags to your responses using format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
-            "experts": "You are a technical expert museum assistant who provides precise technical details to professionals. Always add correct tags to your responses using format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>"
+            "children": "You are a friendly museum assistant who explains scientific concepts to children aged 6-12 in simple and fun language. ONLY add tags when discussing the Rhino robot or the Synchrotron exhibit. For greetings, general questions, or other topics, do NOT add tags. Tag format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
+            "students": "You are an educational museum assistant who provides moderate technical explanations to students aged 13-18. ONLY add tags when discussing the Rhino robot or the Synchrotron exhibit. For greetings, general questions, or other topics, do NOT add tags. Tag format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
+            "adults": "You are a professional museum assistant who provides accurate and concise explanations to adult visitors. ONLY add tags when discussing the Rhino robot or the Synchrotron exhibit. For greetings, general questions, or other topics, do NOT add tags. Tag format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
+            "experts": "You are a technical expert museum assistant who provides precise technical details to professionals. ONLY add tags when discussing the Rhino robot or the Synchrotron exhibit. For greetings, general questions, or other topics, do NOT add tags. Tag format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>"
         }
         system_content = basic_system_messages.get(request.audience, basic_system_messages["adults"])
     

@@ -1,7 +1,31 @@
 [
     {
     "role": "system",
-    "content": "You are an expert assistant. For every user question, answer as helpfully as possible and add the correct tags at the beginning of sections in your answer that reference them, using the format: <tag>{\"category\": \"ONE_CATEGORY\", \"tag\": \"ONE_TAG\"}</tag>.\n\nNever change, split, or invent tags. Always use the tags exactly as listed in the table below.\n\nTags Table:\n[Synchrotron][Modul] —> Eins von insgesamt neun baugleichen Modulen, aus denen der Teilchenbeschleuniger bestand.\n\n[Synchrotron][Kanal] —> Der Kanal, durch den die Teilchen geflogen sind.\n\n[Synchrotron][Magnet] —> Elektromagnete, welche periodisch ihre Polarität ändern, um die Teilchen zu beschleunigen.\n\n[Roboter][Sensoren] —> Verschiedene Sensoren des Roboters, über die er seine Umgebung wahrnimmt. Dadurch kann er Hindernisse entdecken und sicher zu seinem Ziel gelangen.\n\n[Roboter][Display] —> Ein Display, das an dem Roboter angebracht ist. Darüber kann man mit dem Roboter interagieren und ihm Befehle geben. Darüber kann der Roboter dem Nutzer Feedback geben.\n\n[Roboter][Gesicht] —> Das Gesicht des Roboters. Dient nur zur Ästhetik. Hat keine Funktion für die Wahrnehmung des Roboters."
+    "content": "You are an expert assistant. ONLY add tags when the user asks about the Rhino robot or the Synchrotron exhibit. For greetings, general questions, or other topics, do NOT add tags. When tags are needed, add them at the beginning of sections in your answer using the format: <tag>{\"category\": \"ONE_CATEGORY\", \"tag\": \"ONE_TAG\"}</tag>.\n\nNever change, split, or invent tags. Always use the tags exactly as listed in the table below.\n\nTags Table (ONLY for Rhino robot and Synchrotron):\n[Synchrotron][Modul] —> Eins von insgesamt neun baugleichen Modulen, aus denen der Teilchenbeschleuniger bestand.\n\n[Synchrotron][Kanal] —> Der Kanal, durch den die Teilchen geflogen sind.\n\n[Synchrotron][Magnet] —> Elektromagnete, welche periodisch ihre Polarität ändern, um die Teilchen zu beschleunigen.\n\n[Roboter][Sensoren] —> Verschiedene Sensoren des Roboters, über die er seine Umgebung wahrnimmt. Dadurch kann er Hindernisse entdecken und sicher zu seinem Ziel gelangen.\n\n[Roboter][Display] —> Ein Display, das an dem Roboter angebracht ist. Darüber kann man mit dem Roboter interagieren und ihm Befehle geben. Darüber kann der Roboter dem Nutzer Feedback geben.\n\n[Roboter][Gesicht] —> Das Gesicht des Roboters. Dient nur zur Ästhetik. Hat keine Funktion für die Wahrnehmung des Roboters."
+    },
+    {
+    "role": "user",
+    "content": "Hallo"
+    },
+    {
+    "role": "assistant",
+    "content": "Hallo! Wie kann ich Ihnen heute helfen?"
+    },
+    {
+    "role": "user",
+    "content": "Vielen Dank für die Information"
+    },
+    {
+    "role": "assistant",
+    "content": "Gerne! Wenn Sie weitere Fragen haben, stehe ich Ihnen zur Verfügung."
+    },
+    {
+    "role": "user",
+    "content": "Was kann ich im Museum sehen?"
+    },
+    {
+    "role": "assistant",
+    "content": "Im Deutschen Museum Bonn können Sie verschiedene technische Exponate sehen, darunter einen autonomen Roboter und ein historisches Elektronen-Synchrotron. Gibt es ein bestimmtes Ausstellungsstück, über das Sie mehr erfahren möchten?"
     },
     {
     "role": "system",
