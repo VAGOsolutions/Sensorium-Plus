@@ -22,7 +22,7 @@ load_dotenv()
 # RAG imports
 import chromadb
 from chromadb.config import Settings
-from sentence_transformers import SentenceTransformer
+from embedding_client import RunPodEmbeddingClient
 import numpy as np
 
 # Configure logging
@@ -106,10 +106,11 @@ def initialize_rag_system() -> tuple:
             settings=Settings(anonymized_telemetry=False)
         )
         
-        # Initialize embedding model
-        embedding_model = SentenceTransformer('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')
+        # Initialize embedding model (RunPod endpoint)
+        embedding_endpoint = os.getenv("EMBEDDING_API_URL", "<embedding-endpoint>")
+        embedding_model = RunPodEmbeddingClient(endpoint_url=embedding_endpoint)
         
-        logger.info("RAG system initialized successfully")
+        logger.info(f"RAG system initialized with RunPod embedding endpoint: {embedding_endpoint}")
         return vector_store, embedding_model
         
     except Exception as e:
@@ -160,7 +161,7 @@ def search_documents(query: str, vector_store: Any, embedding_model: Any, audien
         return []
     
     try:
-        # Get or create collection
+        # Get collection
         collection = vector_store.get_or_create_collection(
             name="museum_knowledge",
             metadata={"description": "Museum knowledge base for RAG system"}
@@ -280,25 +281,29 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
             last_user_message = user_messages[-1].content
             logger.info(f"Searching for RAG context: {last_user_message}")
             
-            # Search for relevant documents
-            retrieved_docs = search_documents(
-                query=last_user_message,
-                vector_store=app_state.vector_store,
-                embedding_model=app_state.embedding_model,
-                audience_profile=request.audience,
-                n_results=3
-            )
-            
-            if retrieved_docs:
-                # Build RAG context
-                context_parts = []
-                for i, doc in enumerate(retrieved_docs, 1):
-                    context_parts.append(f"Reference {i}: {doc['content']}")
+            try:
+                # Search for relevant documents
+                retrieved_docs = search_documents(
+                    query=last_user_message,
+                    vector_store=app_state.vector_store,
+                    embedding_model=app_state.embedding_model,
+                    audience_profile=request.audience,
+                    n_results=3
+                )
                 
-                rag_context = "\n\n".join(context_parts)
-                logger.info(f"Added RAG context with {len(retrieved_docs)} documents")
-            else:
-                logger.info("No relevant documents found for RAG context")
+                if retrieved_docs:
+                    # Build RAG context
+                    context_parts = []
+                    for i, doc in enumerate(retrieved_docs, 1):
+                        context_parts.append(f"Reference {i}: {doc['content']}")
+                    
+                    rag_context = "\n\n".join(context_parts)
+                    logger.info(f"Added RAG context with {len(retrieved_docs)} documents")
+                else:
+                    logger.info("No relevant documents found for RAG context")
+            except Exception as e:
+                logger.error(f"RAG search failed: {e}. Continuing without RAG context.")
+                # Continue without RAG context (graceful degradation)
     
     # Build messages: system message + user messages
     full_messages = [system_message]
@@ -329,7 +334,7 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
             "content": content
         })
     
-    # Prepare RunPod API request (OpenAI-compatible format)
+    # Prepare RunPod API request 
     api_payload = {
         "model": app_state.model_name,  # Pin the model name
         "messages": api_messages,
@@ -426,6 +431,26 @@ async def root():
 async def health(request: Request):
     """health check endpoint"""
     state = request.app.state.shared
+    
+    # Get RAG details if available
+    rag_info = {
+        "enabled": state.vector_store is not None,
+        "vector_store": state.vector_store is not None,
+        "embedding_model": state.embedding_model is not None
+    }
+    
+    # Add collection details if RAG is enabled
+    if state.vector_store is not None:
+        try:
+            collection = state.vector_store.get_collection("museum_knowledge")
+            rag_info["collection"] = {
+                "name": collection.name,
+                "count": collection.count()
+            }
+        except Exception as e:
+            logger.warning(f"Could not get collection info: {e}")
+            rag_info["collection"] = None
+    
     return {
         "status": "healthy",
         "version": "2.2.0",
@@ -435,11 +460,7 @@ async def health(request: Request):
             "model": state.model_name,
             "ready": True
         },
-        "rag": {
-            "enabled": state.vector_store is not None,
-            "vector_store": state.vector_store is not None,
-            "embedding_model": state.embedding_model is not None
-        }
+        "rag": rag_info
     }
 
 @app.post("/chat/stream")

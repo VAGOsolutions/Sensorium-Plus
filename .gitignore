@@ -69,6 +69,10 @@ logs/
 chroma_db/
 chroma_data/
 
+# documents
+data/
+Sensorium+ ZIM Antrag.pdf
+
 # Temporary files
 tmp/
 temp/
