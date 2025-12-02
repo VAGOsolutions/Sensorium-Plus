@@ -71,10 +71,11 @@ class LLMInteractionLogger:
             "metadata": metadata or {}
         }
         
-        # Write to JSONL file 
+        # Write to log file 
         try:
+            pretty_json = json.dumps(log_entry, ensure_ascii=False, indent=2)
             with open(self.log_file, "a", encoding="utf-8") as f:
-                f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
+                f.write(pretty_json + "\n\n")
             
             logger.debug(f"Logged interaction: session={session_id}, query_length={len(user_query)}, response_length={len(llm_response)}")
         except Exception as e:
