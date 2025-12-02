@@ -90,27 +90,3 @@ class RunPodEmbeddingClient:
             return np.array(all_embeddings)
         else:
             return all_embeddings
-    
-    def get_embedding_dimension(self) -> int:
-        """
-        Get embedding vector dimension
-        """
-        try:
-            test_embedding = self.encode("test", convert_to_numpy=True)
-            return test_embedding.shape[1] if len(test_embedding.shape) > 1 else len(test_embedding[0])
-        except:
-            return 1024 
-
-
-# Also available as a function for backward compatibility
-def get_embedding_model(endpoint_url: str = "<embedding-endpoint>"):
-    """
-    Get embedding model instance
-    
-    Args:
-        endpoint_url: RunPod endpoint URL
-        
-    Returns:
-        RunPodEmbeddingClient instance
-    """
-    return RunPodEmbeddingClient(endpoint_url)

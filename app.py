@@ -25,6 +25,11 @@ from chromadb.config import Settings
 from embedding_client import RunPodEmbeddingClient
 import numpy as np
 
+# Structured logging
+from logger import get_interaction_logger
+import uuid
+import time
+
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -193,10 +198,7 @@ def search_documents(query: str, vector_store: Any, embedding_model: Any, audien
                 formatted_results.append({
                     "content": doc,
                     "metadata": metadata,
-                    "distance": distance,
-                    "source": metadata.get("source_uri", ""),
-                    "exhibit_id": metadata.get("exhibit_id", ""),
-                    "hall_id": metadata.get("hall_id", "")
+                    "distance": distance
                 })
         
         return formatted_results
@@ -229,8 +231,13 @@ class ChatRequest(BaseModel):
     rag: bool = Field(default=False, description="Enable RAG functionality")
 
 async def generate_stream(request: ChatRequest, app_state: AppState):
+    # Initialize tracking for structured logging
+    session_id = str(uuid.uuid4())
+    start_time = time.time()
+    interaction_logger = get_interaction_logger()
+    
     # Use RunPod model endpoint
-    logger.info("Using RunPod model endpoint")
+    logger.info(f"[{session_id}] Using RunPod model endpoint")
     logger.info(f"Using audience profile: {request.audience}")
     
     # Get few-shot examples from cache
@@ -274,12 +281,13 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
     
     # Add RAG context when enabled
     rag_context = ""
+    retrieved_docs = []  # Initialize for structured logging
     if request.rag:
         # Get the last user message for RAG search
         user_messages = [msg for msg in request.messages if msg.role == "user"]
         if user_messages:
             last_user_message = user_messages[-1].content
-            logger.info(f"Searching for RAG context: {last_user_message}")
+            logger.info(f"[{session_id}] Searching for RAG context: {last_user_message}")
             
             try:
                 # Search for relevant documents
@@ -379,10 +387,27 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
                                 line = line[6:]  # Remove "data: " prefix
                             
                             if line == "[DONE]":
-                                # Send the complete response
-                                if full_response:
-                                    sse_data = json.dumps({"content": full_response})
-                                    yield f"data: {sse_data}\n\n"
+                                # Log the complete interaction BEFORE breaking
+                                logger.info(f"[{session_id}] RunPod response completed successfully (DONE)")
+                                response_time_ms = (time.time() - start_time) * 1000
+                                user_query = request.messages[-1].content if request.messages else ""
+                                
+                                interaction_logger.log_interaction(
+                                    session_id=session_id,
+                                    user_query=user_query,
+                                    audience=request.audience,
+                                    rag_enabled=request.rag,
+                                    retrieved_documents=retrieved_docs,
+                                    full_prompt_messages=api_messages,
+                                    llm_response=full_response,
+                                    response_time_ms=response_time_ms,
+                                    metadata={
+                                        "model": app_state.model_name,
+                                        "rag_context_length": len(rag_context),
+                                        "num_retrieved_docs": len(retrieved_docs)
+                                    }
+                                )
+                                logger.info(f"[{session_id}] Logged interaction: {response_time_ms:.2f}ms")
                                 break
                             
                             data = json.loads(line)
@@ -399,13 +424,31 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
                             
                             # Check if this is the final message
                             if data.get("choices", [{}])[0].get("finish_reason"):
-                                # Final chunk already sent, just break
+                                # Log the complete interaction BEFORE breaking
+                                logger.info(f"[{session_id}] RunPod response completed successfully")
+                                response_time_ms = (time.time() - start_time) * 1000
+                                user_query = request.messages[-1].content if request.messages else ""
+                                
+                                interaction_logger.log_interaction(
+                                    session_id=session_id,
+                                    user_query=user_query,
+                                    audience=request.audience,
+                                    rag_enabled=request.rag,
+                                    retrieved_documents=retrieved_docs,
+                                    full_prompt_messages=api_messages,
+                                    llm_response=full_response,
+                                    response_time_ms=response_time_ms,
+                                    metadata={
+                                        "model": app_state.model_name,
+                                        "rag_context_length": len(rag_context),
+                                        "num_retrieved_docs": len(retrieved_docs)
+                                    }
+                                )
+                                logger.info(f"[{session_id}] Logged interaction: {response_time_ms:.2f}ms")
                                 break
                                 
                         except json.JSONDecodeError:
                             continue
-                
-                logger.info("RunPod response completed successfully")
         
     except httpx.TimeoutException as e:
         error_msg = f"RunPod request timeout: {str(e)}"
