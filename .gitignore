@@ -58,13 +58,13 @@ certs/
 logs/
 
 # Database files
-*.db
-*.sqlite
-*.sqlite3
+# *.db
+# *.sqlite
+# *.sqlite3
 
 # ChromaDB data
-chroma_db/
-chroma_data/
+# chroma_db/
+# chroma_data/
 
 # documents
 data/
