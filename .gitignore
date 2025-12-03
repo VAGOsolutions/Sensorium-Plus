@@ -46,10 +46,6 @@ venv.bak/
 ehthumbs.db
 Thumbs.db
 
-
-README.md
-# *.pdf
-
 # Certificates 
 certs/
 *.crt
