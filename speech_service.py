@@ -32,7 +32,7 @@ class SpeechService:
     TTS uses edge-tts for high-quality Microsoft Edge neural voices.
     """
     
-    # Default German TTS voices (must match available edge-tts voices)
+    # Default TTS voices 
     DEFAULT_VOICES = {
         "children": "de-DE-AmalaNeural",     # Warm female voice, good for children
         "students": "de-DE-KatjaNeural",     # Clear female voice
