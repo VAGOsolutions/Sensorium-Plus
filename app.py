@@ -96,12 +96,23 @@ app = FastAPI(
     lifespan=lifespan,
     title="Museum Chat API",
     description="""
-    A streaming chat API with RAG and Speech capabilities for museum visitors.
-    
-    ## Endpoints
-    - `GET /health`: Backend readiness check
-    - `POST /chat/stream`: Streaming chat via SSE
-    - `POST /chat/voice`: Full voice pipeline (Audio → STT → LLM → TTS → Audio + Text)
+Sensorium Backend
+
+Visitors can ask questions about exhibits via **text** or **voice**, and the owl responds
+with audience-adapted answers, optionally enriched by RAG retrieval from the museum knowledge base.
+
+## Endpoints
+
+| Endpoint | Description |
+|---|---|
+| `GET /health` | Check backend readiness (LLM, RAG, Speech) |
+| `POST /chat/stream` | Text chat with SSE streaming |
+| `POST /chat/voice` | Voice pipeline: Audio in → STT → LLM → TTS → Audio + Text out |
+| `POST /speech/synthesize` | Standalone TTS: text → base64 MP3 |
+
+## Audience Profiles
+
+`children` · `students` · `adults` · `experts` — each adapts language complexity and TTS voice.
     """,
     version="3.1.0"
 )
@@ -573,7 +584,6 @@ async def health(request: Request):
     Health check endpoint.
     
     Returns the operational status of all subsystems (LLM, RAG, Speech).
-    Unity can poll this to verify backend readiness before starting interactions.
     """
     state = request.app.state.shared
     
@@ -673,7 +683,7 @@ async def speech_synthesize(request_body: SynthesizeRequest, request: Request):
     Text-to-Speech: Send text and get back audio (MP3).
     
     Returns JSON with base64-encoded MP3 audio.
-    Voice is auto-selected based on audience profile, or can be overridden.
+    Voice is auto-selected based on audience profile.
     """
     state = request.app.state.shared
     
@@ -737,7 +747,7 @@ async def chat_voice(
     Full Voice Pipeline: Audio In → Text Out + Audio Out.
     
     1. Transcribes the uploaded audio to text (STT)
-    2. Sends the text to the chatbot (LLM + RAG), including conversation history
+    2. Sends the text to the chatbot (LLM + RAG) including conversation history
     3. Converts the response to speech (TTS)
     4. Returns both text and audio
     
