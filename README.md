@@ -244,6 +244,8 @@ curl -X POST http://localhost:8888/chat/voice \
 }
 ```
 
+---
+
 ### `POST /chat/stream` — Text Chat (Streaming)
 
 For text-only interaction with **Server-Sent Events (SSE)** streaming.
