@@ -176,11 +176,11 @@ The server starts at **http://localhost:8888**.
 
 ### Which Endpoint to Use?
 
-| Scenario                                       | Audio? | Endpoint                                                         |
-| ---------------------------------------------- | ------ | ---------------------------------------------------------------- |
-| Text input, display text only                  | No     | `POST /chat/stream`                                              |
-| Text input, display text + voice playback      | Yes    | `POST /chat/stream` → collect full text → `POST /speech/synthesize` |
-| Voice input, display text + voice playback     | Yes    | `POST /chat/voice` (single request, full pipeline)               |
+| Scenario                                   | Audio? | Endpoint                                                                  |
+| ------------------------------------------ | ------ | ------------------------------------------------------------------------- |
+| Text input, display text only              | No     | `POST /chat/stream`                                                     |
+| Text input, display text + voice playback  | Yes    | `POST /chat/stream` → collect full text → `POST /speech/synthesize` |
+| Voice input, display text + voice playback | Yes    | `POST /chat/voice` (single request, full pipeline)                      |
 
 ---
 
@@ -297,13 +297,13 @@ Convert text to audio. Returns base64-encoded MP3. Used with `/chat/stream` when
 }
 ```
 
-| Field        | Type   | Required | Default      | Description                            |
-| ------------ | ------ | -------- | ------------ | -------------------------------------- |
-| `text`     | string | Yes      | —           | Text to synthesize                     |
-| `audience` | string | No       | `"adults"` | Audience profile (selects voice)       |
-| `voice`    | string | No       | *(auto)*   | Override TTS voice name                |
-| `rate`     | string | No       | `"+0%"`    | Speech rate (e.g. `"+20%"`, `"-10%"`) |
-| `volume`   | string | No       | `"+0%"`    | Volume adjustment                      |
+| Field        | Type   | Required | Default      | Description                              |
+| ------------ | ------ | -------- | ------------ | ---------------------------------------- |
+| `text`     | string | Yes      | —           | Text to synthesize                       |
+| `audience` | string | No       | `"adults"` | Audience profile (selects voice)         |
+| `voice`    | string | No       | *(auto)*   | Override TTS voice name                  |
+| `rate`     | string | No       | `"+0%"`    | Speech rate (e.g.`"+20%"`, `"-10%"`) |
+| `volume`   | string | No       | `"+0%"`    | Volume adjustment                        |
 
 **Response:**
 
@@ -395,17 +395,3 @@ curl -X POST http://localhost:8888/chat/stream \
 curl -X POST http://localhost:8888/chat/voice \
   -F "audio=@test.mp3" -F "audience=children" -F "rag=false"
 ```
-
----
-
-## Unity Integration Checklist
-
-1. **Check server health** on app start → `GET /health`
-2. **Record audio** from microphone (WAV or WebM format)
-3. **Send to `/chat/voice`** with audience and rag parameters
-4. **Parse response:**
-   - `response_text` → display on glass screen (strip `<tag>…</tag>` first)
-   - `audio_base64` → decode from Base64, save as `.mp3`, play through AudioSource
-   - Parse `<tag>` elements → trigger VR exhibit animations
-5. **Handle errors:** Check HTTP status codes, implement timeout
-6. **Audio format:** Response audio is always MP3 (48kbps, 24kHz, mono)
