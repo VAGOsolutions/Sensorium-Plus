@@ -80,3 +80,6 @@ uv.lock
 
 # Docker
 .dockerignore
+
+# External repos
+Sensorium-/
