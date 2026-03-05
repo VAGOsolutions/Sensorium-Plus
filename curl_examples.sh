@@ -3,6 +3,9 @@
 # Make sure API is running: uv run python app.py
 
 API_URL="http://localhost:8888/chat/stream"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OUTPUT_DIR="$SCRIPT_DIR/test_output"
+mkdir -p "$OUTPUT_DIR"
 
 run_stream_request() {
   local payload="$1"
@@ -43,7 +46,7 @@ run_stream_request() {
 }
 
 echo "=================================="
-echo "API Test Queries (v3.1.0)"
+echo "API Test Queries"
 echo "=================================="
 echo ""
 
@@ -70,227 +73,9 @@ read -p "Press Enter to continue..."
 echo ""
 
 # ============================================================================
-# 1. GREETING (No tags expected)
+# 1. TEXT-TO-SPEECH (TTS)
 # ============================================================================
-echo "1. GREETING - No tags expected"
-echo "Query: 'Hallo'"
-echo "Command:"
-cat << 'EOF'
-curl -X POST http://localhost:8888/chat/stream \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "messages": [{"role": "user", "content": "Hallo"}],
-    "stream": true,
-    "rag": false,
-    "audience": "adults"
-  }'
-EOF
-echo ""
-echo "Press Enter to run..."
-read
-run_stream_request '{
-  "messages": [{"role": "user", "content": "Hallo"}],
-  "stream": true,
-  "rag": false,
-  "audience": "adults"
-}'
-
-# ============================================================================
-# 2. ROBOT QUESTION (Tags expected: Roboter)
-# ============================================================================
-echo "2. ROBOT QUESTION - Tags expected"
-echo "Query: 'Wie funktioniert der Roboter?'"
-echo "Command:"
-cat << 'EOF'
-curl -X POST http://localhost:8888/chat/stream \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "messages": [{"role": "user", "content": "Wie funktioniert der Roboter?"}],
-    "stream": true,
-    "rag": false,
-    "audience": "adults"
-  }'
-EOF
-echo ""
-echo "Press Enter to run..."
-read
-run_stream_request '{
-  "messages": [{"role": "user", "content": "Wie funktioniert der Roboter?"}],
-  "stream": true,
-  "rag": false,
-  "audience": "adults"
-}'
-
-# ============================================================================
-# 3. ROBOT QUESTION WITH RAG (Tags expected + RAG context)
-# ============================================================================
-echo "# 3. ROBOT QUESTION WITH RAG (Tags expected + RAG context)"
-echo "Query: 'Wie erkennt der Roboter seine Umgebung?'"
-echo "Command:"
-cat << 'EOF'
-curl -X POST http://localhost:8888/chat/stream \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "messages": [{"role": "user", "content": "Wie erkennt der Roboter seine Umgebung?"}],
-    "stream": true,
-    "rag": true,
-    "audience": "adults"
-  }'
-EOF
-echo ""
-echo "Press Enter to run..."
-read
-run_stream_request '{
-  "messages": [{"role": "user", "content": "Wie erkennt der Roboter seine Umgebung?"}],
-  "stream": true,
-  "rag": true,
-  "audience": "adults"
-}'
-
-# ============================================================================
-# 4. SYNCHROTRON QUESTION (Tags expected)
-# ============================================================================
-echo "4. SYNCHROTRON QUESTION - Tags expected"
-echo "Query: 'Wie funktioniert das Synchrotron?'"
-echo "Command:"
-cat << 'EOF'
-curl -X POST http://localhost:8888/chat/stream \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "messages": [{"role": "user", "content": "Wie funktioniert das Synchrotron?"}],
-    "stream": true,
-    "rag": false,
-    "audience": "adults"
-  }'
-EOF
-echo ""
-echo "Press Enter to run..."
-read
-run_stream_request '{
-  "messages": [{"role": "user", "content": "Wie funktioniert das Synchrotron?"}],
-  "stream": true,
-  "rag": false,
-  "audience": "adults"
-}'
-
-# ============================================================================
-# 5. ROBOT QUESTION WITH RAG (Tags expected + RAG context)
-# ============================================================================
-echo "5. ROBOT QUESTION WITH RAG (tag expected + RAG context)"
-echo "Query: 'Wie vermeidet RHINO Kollisionen?'"
-echo "Command:"
-cat << 'EOF'
-curl -X POST http://localhost:8888/chat/stream \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "messages": [{"role": "user", "content": "Wie vermeidet RHINO Kollisionen?"}],
-    "stream": true,
-    "rag": true,
-    "audience": "adults"
-  }'
-EOF
-echo ""
-echo "Press Enter to run..."
-read
-run_stream_request '{
-  "messages": [{"role": "user", "content": "Wie vermeidet RHINO Kollisionen?"}],
-  "stream": true,
-  "rag": true,
-  "audience": "adults"
-}'
-
-# ============================================================================
-# 6. SMALL TALK (No tags expected)
-# ============================================================================
-echo "6. SMALL TALK WITH RAG - (No tags expected)"
-echo "Query: 'Wo ist die Toilette?'"
-echo "Command:"
-cat << 'EOF'
-curl -X POST http://localhost:8888/chat/stream \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "messages": [{"role": "user", "content": "Wo ist die Toilette?"}],
-    "stream": true,
-    "rag": true,
-    "audience": "adults"
-  }'
-EOF
-echo ""
-echo "Press Enter to run..."
-read
-run_stream_request '{
-  "messages": [{"role": "user", "content": "Wo ist die Toilette?"}],
-  "stream": true,
-  "rag": true,
-  "audience": "adults"
-}'
-
-# ============================================================================
-# 7. CHILDREN AUDIENCE TEST
-# ============================================================================
-echo "7. CHILDREN AUDIENCE - Simple language"
-echo "Query: 'Wie funktioniert der Roboter?'"
-echo "Command:"
-cat << 'EOF'
-curl -X POST http://localhost:8888/chat/stream \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "messages": [{"role": "user", "content": "Wie funktioniert der Roboter?"}],
-    "stream": true,
-    "rag": false,
-    "audience": "children"
-  }'
-EOF
-echo ""
-echo "Press Enter to run..."
-read
-run_stream_request '{
-  "messages": [{"role": "user", "content": "Wie funktioniert der Roboter?"}],
-  "stream": true,
-  "rag": false,
-  "audience": "children"
-}'
-
-# ============================================================================
-# 8. EXPERTS AUDIENCE TEST
-# ============================================================================
-echo "8. EXPERTS AUDIENCE - Technical language"
-echo "Query: 'Wie funktioniert der Roboter?'"
-echo "Command:"
-cat << 'EOF'
-curl -X POST http://localhost:8888/chat/stream \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "messages": [{"role": "user", "content": "Wie funktioniert der Roboter?"}],
-    "stream": true,
-    "rag": false,
-    "audience": "experts"
-  }'
-EOF
-echo ""
-echo "Press Enter to run..."
-read
-run_stream_request '{
-  "messages": [{"role": "user", "content": "Wie funktioniert der Roboter?"}],
-  "stream": true,
-  "rag": false,
-  "audience": "experts"
-}'
-
-# ============================================================================
-# ========== SPEECH ENDPOINTS ==========
-# ============================================================================
-
-echo ""
-echo "=================================="
-echo "Speech API Test Queries"
-echo "=================================="
-echo ""
-
-# ============================================================================
-# 9. TEXT-TO-SPEECH (TTS) - JSON response with base64 audio
-# ============================================================================
-echo "9. TEXT-TO-SPEECH (TTS) - Generate speech from text"
+echo "1. TEXT-TO-SPEECH (TTS) - Generate speech from text"
 echo "Query: 'Hallo! Willkommen im Museum.'"
 echo "Command:"
 cat << 'EOF'
@@ -319,38 +104,46 @@ print(f'Text length: {data.get(\"text_length\", \"N/A\")}')
 audio = data.get('audio_base64', '')
 print(f'Audio base64 length: {len(audio)} chars')
 if audio:
-    import base64
-    with open('/tmp/tts_test.mp3', 'wb') as f:
+    import base64, os
+    path = os.path.join('$OUTPUT_DIR', 'tts_test.mp3')
+    with open(path, 'wb') as f:
         f.write(base64.b64decode(audio))
-    print('Audio saved to /tmp/tts_test.mp3')
+    print(f'Audio saved to {path}')
 "
 echo -e "\n"
+if [ -f "$OUTPUT_DIR/tts_test.mp3" ]; then
+  read -p "Press Enter to play the audio (type 'n' to skip): " play_audio
+  if [[ -z "$play_audio" || ! $play_audio =~ ^[Nn]$ ]]; then
+    mpv "$OUTPUT_DIR/tts_test.mp3"
+  fi
+fi
+echo ""
 read -p "Press Enter to continue to the next query..."
 echo ""
 
 # ============================================================================
-# 10. FULL VOICE PIPELINE - Audio In → Text + Audio Out
+# 2. FULL VOICE PIPELINE - Audio In -> Text + Audio Out
 # ============================================================================
-echo "10. FULL VOICE PIPELINE - Speak to the owl!"
-echo "Note: Uses TTS output from test 9 as simulated voice input."
+echo "2. FULL VOICE PIPELINE - Speak to the owl!"
+echo "Note: Uses TTS output from test 1 as simulated voice input."
 echo "Command:"
-cat << 'EOF'
-curl -X POST http://localhost:8888/chat/voice \
-  -F "audio=@/tmp/tts_test.mp3" \
-  -F "audience=children" \
-  -F "rag=false" \
+cat << EOF
+curl -X POST http://localhost:8888/chat/voice \\
+  -F "audio=@$OUTPUT_DIR/tts_test.mp3" \\
+  -F "audience=children" \\
+  -F "rag=false" \\
   -F "language=de"
 EOF
 echo ""
 echo "Press Enter to run..."
 read
-if [ -f /tmp/tts_test.mp3 ]; then
+if [ -f "$OUTPUT_DIR/tts_test.mp3" ]; then
   curl -sS -X POST http://localhost:8888/chat/voice \
-    -F "audio=@/tmp/tts_test.mp3" \
+    -F "audio=@$OUTPUT_DIR/tts_test.mp3" \
     -F "audience=children" \
     -F "rag=false" \
     -F "language=de" | python3 -c "
-import sys, json
+import sys, json, os
 data = json.load(sys.stdin)
 print(f'User said: {data.get(\"user_text\", \"N/A\")}')
 print(f'Detected language: {data.get(\"user_language\", \"N/A\")}')
@@ -360,16 +153,165 @@ audio = data.get('audio_base64', '')
 print(f'Response audio base64 length: {len(audio)} chars')
 if audio:
     import base64
-    with open('/tmp/voice_pipeline_response.mp3', 'wb') as f:
+    path = os.path.join('$OUTPUT_DIR', 'voice_pipeline_response.mp3')
+    with open(path, 'wb') as f:
         f.write(base64.b64decode(audio))
-    print('Response audio saved to /tmp/voice_pipeline_response.mp3')
+    print(f'Response audio saved to {path}')
 "
+  if [ -f "$OUTPUT_DIR/voice_pipeline_response.mp3" ]; then
+    echo ""
+    read -p "Press Enter to play the response audio (type 'n' to skip): " play_audio
+    if [[ -z "$play_audio" || ! $play_audio =~ ^[Nn]$ ]]; then
+      mpv "$OUTPUT_DIR/voice_pipeline_response.mp3"
+    fi
+  fi
 else
-  echo "No audio file found at /tmp/tts_test.mp3. Run test 9 first."
+  echo "No audio file found at $OUTPUT_DIR/tts_test.mp3. Run test 1 first."
 fi
 echo -e "\n"
+read -p "Press Enter to continue to the next query..."
+echo ""
+
+# ============================================================================
+# ========== TEXT CHAT ENDPOINTS ==========
+# ============================================================================
+
+echo ""
+echo "=================================="
+echo "Text Chat Test Queries"
+echo "=================================="
+echo ""
+
+# ============================================================================
+# 3. GREETING (No tags expected)
+# ============================================================================
+echo "3. GREETING - No tags expected"
+echo "Query: 'Hallo'"
+echo "Command:"
+cat << 'EOF'
+curl -X POST http://localhost:8888/chat/stream \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "messages": [{"role": "user", "content": "Hallo"}],
+    "stream": true,
+    "rag": false,
+    "audience": "adults"
+  }'
+EOF
+echo ""
+echo "Press Enter to run..."
+read
+run_stream_request '{
+  "messages": [{"role": "user", "content": "Hallo"}],
+  "stream": true,
+  "rag": false,
+  "audience": "adults"
+}'
+
+# ============================================================================
+# 4. ROBOT QUESTION (Tags expected: Roboter)
+# ============================================================================
+echo "4. ROBOT QUESTION - Tags expected"
+echo "Query: 'Wie funktioniert der Roboter?'"
+echo "Command:"
+cat << 'EOF'
+curl -X POST http://localhost:8888/chat/stream \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "messages": [{"role": "user", "content": "Wie funktioniert der Roboter?"}],
+    "stream": true,
+    "rag": false,
+    "audience": "adults"
+  }'
+EOF
+echo ""
+echo "Press Enter to run..."
+read
+run_stream_request '{
+  "messages": [{"role": "user", "content": "Wie funktioniert der Roboter?"}],
+  "stream": true,
+  "rag": false,
+  "audience": "adults"
+}'
+
+# ============================================================================
+# 5. SYNCHROTRON QUESTION (Tags expected)
+# ============================================================================
+echo "5. SYNCHROTRON QUESTION - Tags expected"
+echo "Query: 'Wie funktioniert das Synchrotron?'"
+echo "Command:"
+cat << 'EOF'
+curl -X POST http://localhost:8888/chat/stream \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "messages": [{"role": "user", "content": "Wie funktioniert das Synchrotron?"}],
+    "stream": true,
+    "rag": false,
+    "audience": "adults"
+  }'
+EOF
+echo ""
+echo "Press Enter to run..."
+read
+run_stream_request '{
+  "messages": [{"role": "user", "content": "Wie funktioniert das Synchrotron?"}],
+  "stream": true,
+  "rag": false,
+  "audience": "adults"
+}'
+
+# ============================================================================
+# 6. CHILDREN AUDIENCE TEST
+# ============================================================================
+echo "6. CHILDREN AUDIENCE - Simple language"
+echo "Query: 'Wie funktioniert der Roboter?'"
+echo "Command:"
+cat << 'EOF'
+curl -X POST http://localhost:8888/chat/stream \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "messages": [{"role": "user", "content": "Wie funktioniert der Roboter?"}],
+    "stream": true,
+    "rag": false,
+    "audience": "children"
+  }'
+EOF
+echo ""
+echo "Press Enter to run..."
+read
+run_stream_request '{
+  "messages": [{"role": "user", "content": "Wie funktioniert der Roboter?"}],
+  "stream": true,
+  "rag": false,
+  "audience": "children"
+}'
+
+# ============================================================================
+# 7. EXPERTS AUDIENCE TEST
+# ============================================================================
+echo "7. EXPERTS AUDIENCE - Technical language"
+echo "Query: 'Wie funktioniert der Roboter?'"
+echo "Command:"
+cat << 'EOF'
+curl -X POST http://localhost:8888/chat/stream \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "messages": [{"role": "user", "content": "Wie funktioniert der Roboter?"}],
+    "stream": true,
+    "rag": false,
+    "audience": "experts"
+  }'
+EOF
+echo ""
+echo "Press Enter to run..."
+read
+run_stream_request '{
+  "messages": [{"role": "user", "content": "Wie funktioniert der Roboter?"}],
+  "stream": true,
+  "rag": false,
+  "audience": "experts"
+}'
 
 echo "=================================="
-echo "✅ All test queries completed!"
+echo "All test queries completed!"
 echo "=================================="
-

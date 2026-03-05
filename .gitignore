@@ -81,5 +81,8 @@ uv.lock
 # Docker
 .dockerignore
 
+# Test output
+test_output/
+
 # External repos
 Sensorium-/
