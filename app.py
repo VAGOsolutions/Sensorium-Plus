@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
-Museum Chat API with RAG
+Museum Chat API with RAG and Speech
 """
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Dict, Any, Optional
 import json
@@ -30,9 +31,16 @@ from logger import get_interaction_logger
 import uuid
 import time
 
+# Speech service
+from speech_service import SpeechService
+
+# Shared utilities
+from utils import strip_emojis
+
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -41,8 +49,14 @@ async def lifespan(app: FastAPI):
     logger.info("Starting Museum Chat API with RAG...")
     
     # Load configuration from environment
-    llm_api_url = os.getenv("LLM_API_URL", "https://85x4uzv8e6h2up-8000.proxy.runpod.net")
-    model_name = os.getenv("MODEL_NAME", "Qwen/Qwen3-4B-AWQ")
+    llm_api_url = os.getenv("LLM_API_URL")
+    model_name = os.getenv("MODEL_NAME")
+    llm_timeout = float(os.getenv("LLM_TIMEOUT", "120"))
+    llm_temperature = float(os.getenv("LLM_TEMPERATURE", "0.7"))
+    llm_top_p = float(os.getenv("LLM_TOP_P", "0.9"))
+    llm_max_tokens = int(os.getenv("LLM_MAX_TOKENS", "512"))
+    rag_n_results = int(os.getenv("RAG_N_RESULTS", "3"))
+    rag_distance_threshold = float(os.getenv("RAG_DISTANCE_THRESHOLD", "25.0"))
     logger.info(f"LLM API URL: {llm_api_url}")
     logger.info(f"Model Name: {model_name}")
     
@@ -52,13 +66,23 @@ async def lifespan(app: FastAPI):
     # Preload few-shot messages
     few_shot_cache = preload_few_shot_messages()
     
+    # Initialize Speech service
+    speech_service = initialize_speech_service()
+    
     # Store in app.state for sharing across requests
     app.state.shared = AppState(
         vector_store=vector_store,
         embedding_model=embedding_model,
         llm_api_url=llm_api_url,
         model_name=model_name,
-        few_shot_cache=few_shot_cache
+        llm_timeout=llm_timeout,
+        llm_temperature=llm_temperature,
+        llm_top_p=llm_top_p,
+        llm_max_tokens=llm_max_tokens,
+        rag_n_results=rag_n_results,
+        rag_distance_threshold=rag_distance_threshold,
+        few_shot_cache=few_shot_cache,
+        speech_service=speech_service,
     )
     
     logger.info("App state initialized successfully")
@@ -72,15 +96,14 @@ app = FastAPI(
     lifespan=lifespan,
     title="Museum Chat API",
     description="""
-    A streaming chat API with RAG capabilities for museum visitors. 
+    A streaming chat API with RAG and Speech capabilities for museum visitors.
     
-    ## Parameters
-    - `messages` (required): List of chat messages (user and assistant roles only)
-    - `stream` (optional): Set to `true` for streaming responses
-    - `audience` (optional): Target audience profile for response adaptation (default: 'adults')
-    - `rag` (optional): Enable RAG functionality (default: false)
+    ## Endpoints
+    - `GET /health`: Backend readiness check
+    - `POST /chat/stream`: Streaming chat via SSE
+    - `POST /chat/voice`: Full voice pipeline (Audio → STT → LLM → TTS → Audio + Text)
     """,
-    version="2.2.0"
+    version="3.1.0"
 )
 
 # Add CORS middleware
@@ -92,6 +115,38 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# ── Unified error handling ─────────────────────────────────────────────────
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Return a consistent JSON error for malformed requests."""
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": "Validation Error",
+            "detail": str(exc),
+            "error_type": "validation_error",
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def generic_exception_handler(request: Request, exc: Exception):
+    """Catch-all handler to return a consistent JSON error."""
+    logger.error(f"Unhandled exception on {request.url.path}: {exc}", exc_info=True)
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": "Internal Server Error",
+            "detail": str(exc),
+            "error_type": "internal_error",
+        },
+    )
+
 # Pydantic model for shared state
 class AppState(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -100,19 +155,27 @@ class AppState(BaseModel):
     embedding_model: Any = None
     llm_api_url: str
     model_name: str
+    llm_timeout: float = 120.0
+    llm_temperature: float = 0.7
+    llm_top_p: float = 0.9
+    llm_max_tokens: int = 512
+    rag_n_results: int = 3
+    rag_distance_threshold: float = 25.0
     few_shot_cache: Dict[str, List[Dict]] = {}
+    speech_service: Any = None
 
 def initialize_rag_system() -> tuple:
     """Initialize RAG system components and return them"""
     try:
         # Initialize vector store
+        chroma_db_path = os.getenv("CHROMA_DB_PATH", "./chroma_db")
         vector_store = chromadb.PersistentClient(
-            path="./chroma_db",
+            path=chroma_db_path,
             settings=Settings(anonymized_telemetry=False)
         )
         
         # Initialize embedding model (RunPod endpoint)
-        embedding_endpoint = os.getenv("EMBEDDING_API_URL", "<embedding-endpoint>")
+        embedding_endpoint = os.getenv("EMBEDDING_API_URL")
         embedding_model = RunPodEmbeddingClient(endpoint_url=embedding_endpoint)
         
         logger.info(f"RAG system initialized with RunPod embedding endpoint: {embedding_endpoint}")
@@ -121,6 +184,32 @@ def initialize_rag_system() -> tuple:
     except Exception as e:
         logger.error(f"Failed to initialize RAG system: {e}")
         return None, None
+
+def initialize_speech_service() -> Optional[SpeechService]:
+    """Initialize Speech service (STT + TTS) and return it"""
+    try:
+        whisper_model = os.getenv("WHISPER_MODEL", "base")
+        whisper_device = os.getenv("WHISPER_DEVICE", "auto")
+        whisper_compute = os.getenv("WHISPER_COMPUTE_TYPE", "auto")
+        default_voice = os.getenv("TTS_DEFAULT_VOICE", "")
+        default_language = os.getenv("STT_DEFAULT_LANGUAGE", "de")
+        logger.info(f"Speech config: whisper={whisper_model}, device={whisper_device}, lang={default_language}")
+        
+        service = SpeechService(
+            whisper_model_size=whisper_model,
+            whisper_device=whisper_device,
+            whisper_compute_type=whisper_compute,
+            default_tts_voice=default_voice or None,
+            default_language=default_language,
+        )
+        
+        logger.info(f"Speech service initialized (whisper={whisper_model}, lang={default_language})")
+        return service
+        
+    except Exception as e:
+        logger.error(f"Failed to initialize speech service: {e}")
+        return None
+
 
 def preload_few_shot_messages() -> Dict[str, List[Dict]]:
     """Preload all few-shot messages at startup"""
@@ -160,7 +249,7 @@ def load_few_shot_messages(profile: str = "adults") -> List[Dict]:
         logger.error(f"Error loading {filepath}: {e}")
         return []
 
-def search_documents(query: str, vector_store: Any, embedding_model: Any, audience_profile: str = "adults", n_results: int = 3) -> List[Dict]:
+def search_documents(query: str, vector_store: Any, embedding_model: Any, audience_profile: str = "adults", n_results: int = 3, distance_threshold: float = 25.0) -> List[Dict]:
     """Search for relevant documents using RAG"""
     if not vector_store or not embedding_model:
         return []
@@ -194,7 +283,7 @@ def search_documents(query: str, vector_store: Any, embedding_model: Any, audien
             results['metadatas'][0],
             results['distances'][0]
         )):
-            if distance < 25.0:  # Higher threshold for ChromaDB distance (lower similarity)
+            if distance < distance_threshold:
                 formatted_results.append({
                     "content": doc,
                     "metadata": metadata,
@@ -256,12 +345,16 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
     # If no system content found in few-shot, create basic one
     if not system_content:
         basic_system_messages = {
-            "children": "You are a friendly museum assistant who explains scientific concepts to children aged 6-12 in simple and fun language. ONLY add tags when discussing the Rhino robot or the Synchrotron exhibit. For greetings, general questions, or other topics, do NOT add tags. Tag format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
-            "students": "You are an educational museum assistant who provides moderate technical explanations to students aged 13-18. ONLY add tags when discussing the Rhino robot or the Synchrotron exhibit. For greetings, general questions, or other topics, do NOT add tags. Tag format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
-            "adults": "You are a professional museum assistant who provides accurate and concise explanations to adult visitors. ONLY add tags when discussing the Rhino robot or the Synchrotron exhibit. For greetings, general questions, or other topics, do NOT add tags. Tag format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
-            "experts": "You are a technical expert museum assistant who provides precise technical details to professionals. ONLY add tags when discussing the Rhino robot or the Synchrotron exhibit. For greetings, general questions, or other topics, do NOT add tags. Tag format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>"
+            "children": "You are a friendly museum assistant who explains scientific concepts to children aged 6-12 in simple and fun language. Do NOT use emojis in your responses. ONLY add tags when discussing the Rhino robot or the Synchrotron exhibit. For greetings, general questions, or other topics, do NOT add tags. Tag format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
+            "students": "You are an educational museum assistant who provides moderate technical explanations to students aged 13-18. Do NOT use emojis in your responses. ONLY add tags when discussing the Rhino robot or the Synchrotron exhibit. For greetings, general questions, or other topics, do NOT add tags. Tag format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
+            "adults": "You are a professional museum assistant who provides accurate and concise explanations to adult visitors. Do NOT use emojis in your responses. ONLY add tags when discussing the Rhino robot or the Synchrotron exhibit. For greetings, general questions, or other topics, do NOT add tags. Tag format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>",
+            "experts": "You are a technical expert museum assistant who provides precise technical details to professionals. Do NOT use emojis in your responses. ONLY add tags when discussing the Rhino robot or the Synchrotron exhibit. For greetings, general questions, or other topics, do NOT add tags. Tag format: <tag>{\"category\": \"CATEGORY\", \"tag\": \"TAG\"}</tag>"
         }
         system_content = basic_system_messages.get(request.audience, basic_system_messages["adults"])
+    
+    # Ensure no-emoji instruction is always present in system prompt
+    if "emoji" not in system_content.lower():
+        system_content += "\nIMPORTANT: Do NOT use any emojis in your responses."
     
     # Add few-shot examples to system prompt
     if few_shot_messages:
@@ -296,7 +389,8 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
                     vector_store=app_state.vector_store,
                     embedding_model=app_state.embedding_model,
                     audience_profile=request.audience,
-                    n_results=3
+                    n_results=app_state.rag_n_results,
+                    distance_threshold=app_state.rag_distance_threshold
                 )
                 
                 if retrieved_docs:
@@ -347,16 +441,16 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
         "model": app_state.model_name,  # Pin the model name
         "messages": api_messages,
         "stream": request.stream,
-        "temperature": 0.7,
-        "top_p": 0.9,
-        "max_tokens": 512
+        "temperature": app_state.llm_temperature,
+        "top_p": app_state.llm_top_p,
+        "max_tokens": app_state.llm_max_tokens
     }
     
     logger.info(f"Making request to RunPod with {len(api_messages)} messages")
     logger.info(f"RunPod payload: {json.dumps(api_payload, indent=2, ensure_ascii=False)}")
     
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=app_state.llm_timeout) as client:
             async with client.stream(
                 "POST", 
                 f"{app_state.llm_api_url}/v1/chat/completions", 
@@ -417,10 +511,13 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
                                 delta = data["choices"][0].get("delta", {})
                                 content = delta.get("content", "")
                                 if content:
+                                    # Remove emojis from model output
+                                    content = strip_emojis(content)
                                     full_response += content
                                     # Stream each chunk immediately
-                                    sse_data = json.dumps({"content": content})
-                                    yield f"data: {sse_data}\n\n"
+                                    if content:
+                                        sse_data = json.dumps({"content": content})
+                                        yield f"data: {sse_data}\n\n"
                             
                             # Check if this is the final message
                             if data.get("choices", [{}])[0].get("finish_reason"):
@@ -468,18 +565,23 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
 
 @app.get("/")
 async def root():
-    return {"message": "Museum Chat API with RAG", "version": "2.2.0"}
+    return {"message": "Museum Chat API with RAG and Speech", "version": "3.1.0"}
 
 @app.get("/health")
 async def health(request: Request):
-    """health check endpoint"""
+    """
+    Health check endpoint.
+    
+    Returns the operational status of all subsystems (LLM, RAG, Speech).
+    Unity can poll this to verify backend readiness before starting interactions.
+    """
     state = request.app.state.shared
     
     # Get RAG details if available
     rag_info = {
         "enabled": state.vector_store is not None,
         "vector_store": state.vector_store is not None,
-        "embedding_model": state.embedding_model is not None
+        "embedding_model": state.embedding_model is not None,
     }
     
     # Add collection details if RAG is enabled
@@ -488,26 +590,51 @@ async def health(request: Request):
             collection = state.vector_store.get_collection("museum_knowledge")
             rag_info["collection"] = {
                 "name": collection.name,
-                "count": collection.count()
+                "count": collection.count(),
             }
         except Exception as e:
             logger.warning(f"Could not get collection info: {e}")
             rag_info["collection"] = None
     
+    # Speech service details
+    speech_info: Dict[str, Any] = {
+        "stt_enabled": state.speech_service is not None,
+        "tts_enabled": state.speech_service is not None,
+    }
+    if state.speech_service is not None:
+        speech_info["stt_language"] = state.speech_service.default_language
+        speech_info["tts_voices"] = state.speech_service.DEFAULT_VOICES
+    
     return {
         "status": "healthy",
-        "version": "2.2.0",
+        "version": "3.1.0",
+        "endpoints": [
+            "GET  /health",
+            "POST /chat/stream",
+            "POST /chat/voice",
+            "GET  /demo",
+        ],
         "llm": {
             "provider": "runpod",
             "endpoint": state.llm_api_url,
             "model": state.model_name,
-            "ready": True
+            "ready": True,
         },
-        "rag": rag_info
+        "rag": rag_info,
+        "speech": speech_info,
+        "audience_profiles": ["children", "students", "adults", "experts"],
     }
 
 @app.post("/chat/stream")
 async def chat_stream(request_body: ChatRequest, request: Request):
+    """
+    Streaming chat endpoint (SSE).
+    
+    Returns Server-Sent Events with `data: {"content": "..."}` chunks.
+    Final event: `data: [DONE]`
+    
+    This is the primary chat endpoint for real-time text streaming.
+    """
     state = request.app.state.shared
     return StreamingResponse(
         generate_stream(request_body, state),
@@ -515,6 +642,218 @@ async def chat_stream(request_body: ChatRequest, request: Request):
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"}
     )
 
+
+# ── Speech Endpoints (used by demo UI) ─────────────────────────────────────
+
+
+class SynthesizeRequest(BaseModel):
+    """Request body for text-to-speech synthesis."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "text": "Hallo! Willkommen im Museum.",
+                "audience": "children",
+                "voice": None,
+                "rate": "+0%",
+                "volume": "+0%",
+            }
+        }
+    )
+    
+    text: str = Field(..., description="Text to synthesize to speech")
+    audience: str = Field(default="adults", description="Audience profile for voice selection")
+    voice: Optional[str] = Field(default=None, description="TTS voice name override")
+    rate: str = Field(default="+0%", description="Speech rate adjustment (e.g. '+10%', '-20%')")
+    volume: str = Field(default="+0%", description="Volume adjustment (e.g. '+10%', '-20%')")
+
+
+@app.post("/speech/synthesize")
+async def speech_synthesize(request_body: SynthesizeRequest, request: Request):
+    """
+    Text-to-Speech: Send text and get back audio (MP3).
+    
+    Returns JSON with base64-encoded MP3 audio.
+    Voice is auto-selected based on audience profile, or can be overridden.
+    """
+    state = request.app.state.shared
+    
+    if state.speech_service is None:
+        raise HTTPException(status_code=503, detail="Speech service not available")
+    
+    if not request_body.text.strip():
+        raise HTTPException(status_code=400, detail="Text cannot be empty")
+    
+    logger.info(f"TTS request: audience={request_body.audience}, text_length={len(request_body.text)}")
+    
+    try:
+        result = await state.speech_service.synthesize(
+            text=request_body.text,
+            voice=request_body.voice,
+            audience=request_body.audience,
+            rate=request_body.rate,
+            volume=request_body.volume,
+        )
+        return result
+        
+    except Exception as e:
+        logger.error(f"TTS synthesis failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Synthesis failed: {str(e)}")
+
+
+async def generate_full_response(chat_request: ChatRequest, app_state: AppState) -> str:
+    """
+    Generate a complete (non-streaming) LLM response.
+    Collects all streamed chunks into a single string.
+    Used by the voice pipeline where we need the full text before TTS.
+    """
+    full_text = ""
+    async for chunk in generate_stream(chat_request, app_state):
+        # Parse SSE chunks to extract content
+        if chunk.startswith("data: "):
+            try:
+                data = json.loads(chunk[6:].strip())
+                content = data.get("content", "")
+                full_text += content
+            except json.JSONDecodeError:
+                continue
+    return full_text
+
+
+@app.post("/chat/voice")
+async def chat_voice(
+    request: Request,
+    audio: UploadFile = File(..., description="Audio file with user's speech"),
+    audience: str = Form(default="adults", description="Target audience profile"),
+    rag: bool = Form(default=False, description="Enable RAG"),
+    language: Optional[str] = Form(default=None, description="STT language code"),
+    tts_voice: Optional[str] = Form(default=None, description="TTS voice override"),
+    tts_rate: str = Form(default="+0%", description="TTS speech rate"),
+    conversation_history: Optional[str] = Form(
+        default=None,
+        description='JSON array of previous messages, e.g. [{"role":"user","content":"Hi"},{"role":"assistant","content":"Hello!"}]',
+    ),
+):
+    """
+    Full Voice Pipeline: Audio In → Text Out + Audio Out.
+    
+    1. Transcribes the uploaded audio to text (STT)
+    2. Sends the text to the chatbot (LLM + RAG), including conversation history
+    3. Converts the response to speech (TTS)
+    4. Returns both text and audio
+    
+    This is the main endpoint for the owl voice interaction:
+    - Visitors speak to the owl (captured as audio)
+    - The owl responds with text (displayed on glass screen) and voice (played through speakers)
+    
+    **Multi-turn conversations**: Pass previous messages via `conversation_history` (JSON string).
+    The new user utterance (from STT) is automatically appended.
+    """
+    state = request.app.state.shared
+    
+    if state.speech_service is None:
+        raise HTTPException(status_code=503, detail="Speech service not available")
+    
+    # ── Step 1: Speech-to-Text ──
+    audio_bytes = await audio.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Empty audio file")
+    
+    logger.info(f"Voice pipeline: STT starting (size={len(audio_bytes)} bytes)")
+    
+    try:
+        stt_result = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: state.speech_service.transcribe(audio_bytes, language=language),
+        )
+    except Exception as e:
+        logger.error(f"Voice pipeline STT failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Speech recognition failed: {str(e)}")
+    
+    user_text = stt_result.get("text", "").strip()
+    if not user_text:
+        raise HTTPException(status_code=400, detail="Could not recognize any speech in the audio")
+    
+    logger.info(f"Voice pipeline: STT result = '{user_text}'")
+    
+    # ── Parse conversation history ──
+    history_messages: List[Message] = []
+    if conversation_history:
+        try:
+            raw = json.loads(conversation_history)
+            if isinstance(raw, list):
+                for msg in raw:
+                    role = msg.get("role", "")
+                    content = msg.get("content", "")
+                    if role in ("user", "assistant") and content:
+                        history_messages.append(Message(role=role, content=content))
+                logger.info(f"Voice pipeline: loaded {len(history_messages)} history messages")
+        except (json.JSONDecodeError, TypeError) as e:
+            logger.warning(f"Voice pipeline: invalid conversation_history, ignoring: {e}")
+    
+    # Build full message list: history + new user message
+    all_messages = history_messages + [Message(role="user", content=user_text)]
+    
+    # ── Step 2: Chat with LLM ──
+    chat_request = ChatRequest(
+        messages=all_messages,
+        stream=True,  # We use streaming internally but collect full response
+        audience=audience,
+        rag=rag,
+    )
+    
+    logger.info(f"Voice pipeline: LLM request (audience={audience}, rag={rag}, msgs={len(all_messages)})")
+    
+    try:
+        llm_response = await generate_full_response(chat_request, state)
+    except Exception as e:
+        logger.error(f"Voice pipeline LLM failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Chat generation failed: {str(e)}")
+    
+    if not llm_response.strip():
+        raise HTTPException(status_code=500, detail="LLM returned empty response")
+    
+    logger.info(f"Voice pipeline: LLM response length = {len(llm_response)}")
+    
+    # ── Step 3: Text-to-Speech ──
+    try:
+        tts_result = await state.speech_service.synthesize(
+            text=llm_response,
+            voice=tts_voice,
+            audience=audience,
+            rate=tts_rate,
+        )
+    except Exception as e:
+        logger.error(f"Voice pipeline TTS failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Speech synthesis failed: {str(e)}")
+    
+    logger.info("Voice pipeline: Complete")
+    
+    return {
+        "user_text": user_text,
+        "user_language": stt_result.get("language", ""),
+        "response_text": llm_response,
+        "audio_base64": tts_result.get("audio_base64", ""),
+        "audio_format": tts_result.get("audio_format", "mp3"),
+        "tts_voice": tts_result.get("voice", ""),
+    }
+
+
+# ── Static files & Demo UI ─────────────────────────────────────────────────
+
+app.mount("/static", StaticFiles(directory="static", html=True), name="static")
+
+
+@app.get("/demo")
+async def demo():
+    """Redirect to the demo UI."""
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url="/static/index.html")
+
+
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8888)
+    uvicorn.run(
+        app,
+        host=os.getenv("HOST", "0.0.0.0"),
+        port=int(os.getenv("PORT", "8888")),
+    )
