@@ -360,6 +360,24 @@
 
     .mic-btn:disabled { opacity: .4; cursor: not-allowed; }
 
+    .cancel-rec-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      border: 2px solid var(--danger);
+      background: transparent;
+      color: var(--danger);
+      font-size: 18px;
+      cursor: pointer;
+      transition: all .2s;
+      display: none;          /* hidden by default */
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .cancel-rec-btn:hover { background: rgba(239, 68, 68, .15); }
+    .cancel-rec-btn.visible { display: flex; }
+
     @keyframes recordPulse {
       0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, .4); }
       70% { box-shadow: 0 0 0 16px rgba(239, 68, 68, 0); }
@@ -422,6 +440,31 @@
     }
 
     .clear-btn:hover { border-color: var(--text-muted); color: var(--text); }
+
+    .stop-audio-btn {
+      background: var(--danger);
+      color: white;
+      border: none;
+      border-radius: 12px;
+      padding: 12px 20px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity .15s;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      animation: stopPulse 1.5s ease infinite;
+    }
+    .stop-audio-btn:hover { opacity: .85; }
+    .stop-audio-btn.visible { display: flex; }
+
+    @keyframes stopPulse {
+      0%   { box-shadow: 0 0 0 0 rgba(239, 68, 68, .3); }
+      70%  { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
   </style>
 </head>
 <body>
@@ -481,6 +524,7 @@
 
   <!-- Bottom bar -->
   <div class="bottom-bar">
+    <button class="stop-audio-btn" id="stopAudioBtn" title="Wiedergabe stoppen">&#9632;&nbsp;Stopp</button>
     <button class="clear-btn" id="clearBtn" title="Chat l&ouml;schen">L&ouml;schen</button>
     <div class="text-input-wrapper">
       <input type="text" id="textInput" placeholder="Oder tippe hier deine Frage...">
@@ -495,6 +539,7 @@
         <line x1="8" y1="23" x2="16" y2="23"/>
       </svg>
     </button>
+    <button class="cancel-rec-btn" id="cancelRecBtn" title="Aufnahme abbrechen">&times;</button>
   </div>
 
   <script>
@@ -506,6 +551,8 @@
     const textInput = document.getElementById('textInput');
     const sendBtn = document.getElementById('sendBtn');
     const clearBtn = document.getElementById('clearBtn');
+    const stopAudioBtn = document.getElementById('stopAudioBtn');
+    const cancelRecBtn = document.getElementById('cancelRecBtn');
     const statusDot = document.getElementById('statusDot');
     const statusText = document.getElementById('statusText');
     const pipelineSteps = document.getElementById('pipelineSteps');
@@ -516,6 +563,7 @@
     let mediaRecorder = null;
     let audioChunks = [];
     let isRecording = false;
+    let recordingCancelled = false;
     let timerInterval = null;
     let recordingStart = 0;
     let conversationMessages = [];
@@ -603,17 +651,39 @@
     // ── Audio playback ──────────────────────────
     let currentAudio = null;
 
+    function showStopBtn(show) {
+      stopAudioBtn.classList.toggle('visible', show);
+    }
+
     function playAudio(base64) {
-      // Stop any currently playing audio
-      if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+      stopAudio();
 
       const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
       const blob = new Blob([bytes], { type: 'audio/mpeg' });
       const url = URL.createObjectURL(blob);
       currentAudio = new Audio(url);
-      currentAudio.play();
-      currentAudio.onended = () => { URL.revokeObjectURL(url); currentAudio = null; };
+      showStopBtn(true);
+      currentAudio.onended = () => {
+        URL.revokeObjectURL(url);
+        currentAudio = null;
+        showStopBtn(false);
+      };
+      currentAudio.play().catch(err => {
+        console.warn('Autoplay blocked:', err.message);
+        showStopBtn(false);
+      });
     }
+
+    function stopAudio() {
+      if (currentAudio) {
+        currentAudio.pause();
+        currentAudio.currentTime = 0;
+        currentAudio = null;
+      }
+      showStopBtn(false);
+    }
+
+    stopAudioBtn.addEventListener('click', stopAudio);
 
     // ── Voice pipeline (mic -> STT -> LLM -> TTS) ─
     async function sendAudio(blob) {
@@ -811,11 +881,18 @@
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus' });
         audioChunks = [];
+        recordingCancelled = false;
 
         mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
 
         mediaRecorder.onstop = () => {
           stream.getTracks().forEach(t => t.stop());
+          cancelRecBtn.classList.remove('visible');
+          if (recordingCancelled) {
+            // User cancelled — discard audio, reset status
+            setStatus('ok', 'Aufnahme abgebrochen');
+            return;
+          }
           const blob = new Blob(audioChunks, { type: 'audio/webm' });
           if (blob.size > 0) sendAudio(blob);
         };
@@ -823,6 +900,7 @@
         mediaRecorder.start();
         isRecording = true;
         micBtn.classList.add('recording');
+        cancelRecBtn.classList.add('visible');
         recordingStart = Date.now();
         updateTimer();
         timerInterval = setInterval(updateTimer, 100);
@@ -835,6 +913,18 @@
 
     function stopRecording() {
       if (mediaRecorder && isRecording) {
+        mediaRecorder.stop();
+        isRecording = false;
+        micBtn.classList.remove('recording');
+        cancelRecBtn.classList.remove('visible');
+        clearInterval(timerInterval);
+        recordingTimer.textContent = '';
+      }
+    }
+
+    function cancelRecording() {
+      if (mediaRecorder && isRecording) {
+        recordingCancelled = true;
         mediaRecorder.stop();
         isRecording = false;
         micBtn.classList.remove('recording');
@@ -859,6 +949,8 @@
       if (isRecording) stopRecording();
       else startRecording();
     });
+
+    cancelRecBtn.addEventListener('click', cancelRecording);
 
     sendBtn.addEventListener('click', () => {
       const text = textInput.value.trim();
