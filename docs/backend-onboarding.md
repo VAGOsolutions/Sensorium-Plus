@@ -1,8 +1,8 @@
-# Sensorium Backend — Onboarding & Task Distribution
+# Sensorium+ Backend — Onboarding & Task Distribution
 
 ## 1. Project Overview & Tech Stack
 
-**Sensorium** is an LLM-powered museum guide. Visitors interact with a virtual owl through AR glasses (XReal), asking about exhibits via text or voice.
+**Sensorium+** is an LLM-powered museum guide. Visitors interact with a virtual owl through AR glasses (XReal), asking about exhibits via text or voice.
 
 | Component | Stack | Repo |
 |-----------|-------|------|
