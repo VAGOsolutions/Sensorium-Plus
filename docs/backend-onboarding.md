@@ -82,7 +82,7 @@ Here are the pending tasks for us:
 
 | # | Task | Description |
 |---|------|-----------|
-| 0 | **Database Decision** | Task 2 needs persistent storage; Tasks 3 and 4 might as well depending on our design choices. Need to discuss what to persist and pick a DB strategy. Options range from SQLite (simple, zero-config) to MongoDB (flexible, scales better with images). |
+| 0 | **Database Decision** | Task 2 needs persistent storage; Tasks 3 and 4 might as well depending on our design choices. Need to discuss what to persist and pick a DB strategy. Options range from SQLite (simple, zero-config) to MongoDB (flexible, scales better with images). Better confirm with UI side again. |
 | 1 | **Request Size Limits** | No upload size limit currently, UI team reported 6MB memory issues. Add middleware to limit request size. |
 | 2 | **Session + Chat History** | Each visitor gets an XR glass for their visit, we need a server-side session so the conversation keeps context throughout. Currently there's no session store: Unity has to include all previous messages in every request. Goal: Unity sends a `session_id`, backend manages the rest. |
 | 3 | **Image Upload Endpoint** | Unity can capture screenshots but backend can't receive them. Need an upload endpoint. Open questions: VLM choice for image understanding; whether to store images persistently (for multi-turn image chat) or process and discard. |
@@ -94,13 +94,12 @@ Here are the pending tasks for us:
 ## 3. Task Distribution
 
 ```
-                Lucas + Yoli                               Yoli
-       ┌──────────────────────────┐
-       │ Task 0: Database Decision │
-       └────────────┬─────────────┘
-                    │
-              Lucas │                                Yoli
-              ┌─────▼───────────────┐          ┌─────────────────────┐
+                            ┌──────────────────────────┐
+                            │ Task 0: Storage Decision │
+                            └──────────────────────────┘
+                 
+                      Lucas                             Yoli
+              ┌─────────────────────┐          ┌─────────────────────┐
               │ Task 1: Size Limits │          │ Task 5: Split       │
               └────────┬────────────┘          │ Speech Endpoints    │
                        │                       └─────────────────────┘
@@ -115,7 +114,7 @@ Here are the pending tasks for us:
               └────────┬────────────┘
                        │
               ┌────────▼────────────┐          ┌─────────────────────┐
-              │ Task 4: Museum      │── feeds ─→│ Task 6: LLM         │
+              │ Task 4: Museum      │── feeds─→│ Task 6: LLM         │
               │ Image DB + API      │          │ Function Calling    │
               └─────────────────────┘          └─────────────────────┘
 ```
