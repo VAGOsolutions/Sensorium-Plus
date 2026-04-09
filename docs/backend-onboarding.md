@@ -6,7 +6,7 @@
 
 | Component | Stack | Repo |
 |-----------|-------|------|
-| **Frontend** | Unity + XReal SDK (Android) | `Sensorium-` (KingBojarrow/Sensorium-) |
+| **Frontend** | Unity + XReal SDK (Android) | `Sensorium-` (HRBS members' repo) |
 | **Backend** | Python 3.11+, FastAPI, `uv` | This repo |
 
 Backend stack: **RunPod LLM** (streaming chat completions) · **ChromaDB** + RunPod embeddings (RAG) · **faster-whisper** (STT) · **edge-tts** (TTS)
