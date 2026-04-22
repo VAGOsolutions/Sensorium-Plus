@@ -18,6 +18,9 @@ import httpx
 import asyncio
 from contextlib import asynccontextmanager
 
+from database import init_db
+from session_service import SessionService
+
 # Load environment variables from .env file
 load_dotenv()
 
@@ -48,6 +51,10 @@ async def lifespan(app: FastAPI):
     """Lifespan context manager for startup and shutdown events"""
     # Startup
     logger.info("Starting Museum Chat API with RAG...")
+
+    await init_db()
+    logger.info("SQLite database initialized")
+    session_service = SessionService()
     
     # Load configuration from environment
     llm_api_url = os.getenv("LLM_API_URL")
@@ -84,6 +91,7 @@ async def lifespan(app: FastAPI):
         rag_distance_threshold=rag_distance_threshold,
         few_shot_cache=few_shot_cache,
         speech_service=speech_service,
+        session_service=session_service
     )
     
     logger.info("App state initialized successfully")
@@ -195,6 +203,7 @@ class AppState(BaseModel):
     rag_distance_threshold: float = 25.0
     few_shot_cache: Dict[str, List[Dict]] = {}
     speech_service: Any = None
+    session_service: Any = None
 
 def initialize_rag_system() -> tuple:
     """Initialize RAG system components and return them"""
@@ -350,6 +359,10 @@ class ChatRequest(BaseModel):
     stream: bool = Field(default=True, description="Enable streaming responses")
     audience: str = Field(default="adults", description="Target audience profile")
     rag: bool = Field(default=False, description="Enable RAG functionality")
+    session_id: Optional[str] = Field(
+        default=None,
+        description="Session ID for persistent chat history. If omitted, history is not stored."
+    )
 
 async def generate_stream(request: ChatRequest, app_state: AppState):
     # Initialize tracking for structured logging
@@ -360,6 +373,15 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
     # Use RunPod model endpoint
     logger.info(f"[{session_id}] Using RunPod model endpoint")
     logger.info(f"Using audience profile: {request.audience}")
+
+    history_messages = []
+    if request.session_id:
+        svc: SessionService = app_state.session_service
+        if not await svc.session_exists(request.session_id):
+            await svc.create_session(request.session_id, request.audience)
+            logger.info(f"Created new session: {request.session_id}")
+        history_messages = await svc.get_history(request.session_id)
+        logger.info(f"Loaded {len(history_messages)} history messages for session {request.session_id}")
     
     # Get few-shot examples from cache
     few_shot_messages = app_state.few_shot_cache.get(request.audience, [])
@@ -533,6 +555,18 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
                                         "num_retrieved_docs": len(retrieved_docs)
                                     }
                                 )
+                                 # ── NEW: Persist user + assistant messages ─
+                                if request.session_id and full_response:
+                                    await app_state.session_service.append_messages(
+                                        request.session_id,
+                                        [
+                                            {"role": "user",      "content": user_query},
+                                            {"role": "assistant", "content": full_response},
+                                        ]
+                                    )
+                                    logger.info(f"Saved 2 messages for session {request.session_id}")
+                                # ──────────────────────────────────────────
+                        
                                 logger.info(f"[{session_id}] Logged interaction: {response_time_ms:.2f}ms")
                                 break
                             
@@ -573,6 +607,19 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
                                         "num_retrieved_docs": len(retrieved_docs)
                                     }
                                 )
+
+                                # ── NEW: Persist user + assistant messages ─
+                                if request.session_id and full_response:
+                                    await app_state.session_service.append_messages(
+                                        request.session_id,
+                                        [
+                                            {"role": "user",      "content": user_query},
+                                            {"role": "assistant", "content": full_response},
+                                        ]
+                                    )
+                                    logger.info(f"Saved 2 messages for session {request.session_id}")
+                                # ──────────────────────────────────────────
+                                
                                 logger.info(f"[{session_id}] Logged interaction: {response_time_ms:.2f}ms")
                                 break
                                 
@@ -598,6 +645,16 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
 @app.get("/")
 async def root():
     return {"message": "Museum Chat API with RAG and Speech", "version": "3.1.0"}
+
+@app.post("/session/create")
+async def create_session(
+    request: Request,
+    session_id: str = Form(...),
+    audience: str = Form(default="adults"),
+):
+    state = request.app.state.shared
+    await state.session_service.create_session(session_id, audience)
+    return {"session_id": session_id, "audience": audience}
 
 @app.get("/health")
 async def health(request: Request):
@@ -753,6 +810,7 @@ async def generate_full_response(chat_request: ChatRequest, app_state: AppState)
 @app.post("/chat/voice")
 async def chat_voice(
     request: Request,
+    session_id: Optional[str] = Form(default=None),
     audio: UploadFile = File(..., description="Audio file with user's speech"),
     audience: str = Form(default="adults", description="Target audience profile"),
     rag: bool = Form(default=False, description="Enable RAG"),
@@ -807,22 +865,25 @@ async def chat_voice(
     logger.info(f"Voice pipeline: STT result = '{user_text}'")
     
     # ── Parse conversation history ──
-    history_messages: List[Message] = []
-    if conversation_history:
-        try:
-            raw = json.loads(conversation_history)
-            if isinstance(raw, list):
-                for msg in raw:
-                    role = msg.get("role", "")
-                    content = msg.get("content", "")
-                    if role in ("user", "assistant") and content:
-                        history_messages.append(Message(role=role, content=content))
-                logger.info(f"Voice pipeline: loaded {len(history_messages)} history messages")
-        except (json.JSONDecodeError, TypeError) as e:
-            logger.warning(f"Voice pipeline: invalid conversation_history, ignoring: {e}")
+    if session_id:
+        all_messages = [Message(role="user", content=user_text)]
+    else:
+        history_messages: List[Message] = []
+        if conversation_history:
+            try:
+                raw = json.loads(conversation_history)
+                if isinstance(raw, list):
+                    for msg in raw:
+                        role = msg.get("role", "")
+                        content = msg.get("content", "")
+                        if role in ("user", "assistant") and content:
+                            history_messages.append(Message(role=role, content=content))
+                    logger.info(f"Voice pipeline: loaded {len(history_messages)} history messages")
+            except (json.JSONDecodeError, TypeError) as e:
+                logger.warning(f"Voice pipeline: invalid conversation_history, ignoring: {e}")
     
-    # Build full message list: history + new user message
-    all_messages = history_messages + [Message(role="user", content=user_text)]
+        # Build full message list: history + new user message
+        all_messages = history_messages + [Message(role="user", content=user_text)]
     
     # ── Step 2: Chat with LLM ──
     chat_request = ChatRequest(
