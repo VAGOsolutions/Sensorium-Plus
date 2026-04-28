@@ -6,6 +6,11 @@ Museum Chat API with RAG and Speech
 from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
+# packages needed for file size middleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
+
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
