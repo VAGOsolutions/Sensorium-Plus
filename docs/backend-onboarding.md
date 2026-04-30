@@ -130,7 +130,7 @@ Here are the pending tasks for us:
 | 2 | **Session + Chat History** | ✅ Done | Server-side session store; Unity sends `session_id`, backend manages history |
 | 3 | **Image Upload Endpoint** | ✅ Done | Handled by image service `/index` endpoint |
 | 4 | **Museum Image DB + API** | ✅ Done | Haystack + Qdrant via image service; semantic search via CLIP embeddings |
-| 5 | **Split Speech Endpoints** | 🔲 Done | STT and TTS available as separate endpoints |
+| 5 | **Split Speech Endpoints** | 🔲 Open | STT and TTS available as separate endpoints |
 | 6 | **LLM Function Calling** | 🔲 Open | Let the LLM proactively send exhibit images during conversation (depends on image service) |
 
 ---
