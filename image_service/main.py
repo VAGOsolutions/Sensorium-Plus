@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from pipelines import build_document_store, build_indexing_pipeline, build_search_pipeline
+from cachetools import TTLCache
 from utils.make_cache_key import make_cache_key
 
 from dotenv import load_dotenv
@@ -30,6 +31,8 @@ async def lifespan(app: FastAPI):
     app.state.search_pipeline = build_search_pipeline(doc_store)
     app.state.indexing_pipeline.warm_up()
     app.state.search_pipeline.warm_up()
+
+    app.state.search_cache = TTLCache(maxsize=256, ttl=600)
     print("Ready.")
     yield
 
