@@ -35,11 +35,24 @@ docker compose down
 
 ## Endpoints
 
+All endpoints are versioned under `/v1`.
+
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/index` | Upload and index images |
-| `POST` | `/search` | Search images with a text query |
-| `GET` | `/stats` | Number of indexed images |
+| `POST` | `/v1/index` | Upload and index images |
+| `POST` | `/v1/search` | Search images with a text query |
+| `GET` | `/v1/stats` | Number of indexed images |
+
+## Caching
+
+Search results are cached in-memory using a TTL cache (`cachetools`). Repeated queries with the same text and `top_k` value are served directly from cache without hitting the Qdrant index or re-reading images from disk.
+
+| Property | Value |
+|---|---|
+| Max entries | 256 |
+| TTL | 600s (10 minutes) |
+| Cache key | MD5 hash of normalized query + `top_k` |
+| Invalidation | Cache is cleared automatically on every `/v1/index` call |
 
 ## Frontend
 
