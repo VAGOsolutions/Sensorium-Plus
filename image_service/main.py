@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from pipelines import build_document_store, build_indexing_pipeline, build_search_pipeline
+from utils.make_cache_key import make_cache_key
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -81,7 +82,7 @@ async def index_images(
             ...
         }
     """
-    logger.info(f"Indexierung gestartet – {len(files)} Bilder")
+    logger.info(f"Start indexing – {len(files)} images")
 
     # Parse optional metadata map keyed by filename
     meta_map: dict[str, dict] = {}
@@ -89,7 +90,7 @@ async def index_images(
         try:
             meta_map = json.loads(metadata)
         except json.JSONDecodeError:
-            logger.warning("Metadata JSON konnte nicht geparst werden – wird ignoriert.")
+            logger.warning("Metadata JSON could not be parsed")
 
     saved_paths = []
     for file in files:
@@ -133,23 +134,40 @@ async def index_images(
     ).run(documents=embedded_docs)
 
     logger.info(
-        f"Indexierung abgeschlossen – {len(saved_paths)} Bilder erfolgreich indexiert"
+        f"Indexing complete – {len(saved_paths)} images indexed successfully"
     )
+    
+    # Clear cache after indexing
+    request.app.state.search_cache.clear()
+    logger.info("Search cache invalidated after indexing")
+    
     return {"message": f"{len(saved_paths)} images indexed.", "files": saved_paths}
 
 
 @app.post("/search", response_model=List[SearchResult])
 async def search(request: Request, body: SearchRequest):
-    logger.info(f"Suchanfrage: '{body.query}' | top_k={body.top_k}")
+
+    logger.info(f"Query: '{body.query}' | top_k={body.top_k}")
+
+    cache = request.app.state.search_cache
+    cache_key = make_cache_key(body.query, body.top_k)
+
+    # --- Cache-Lookup ---
+    cached = cache.get(cache_key)
+    if cached is not None:
+        logger.info(f"Cache HIT for '{body.query}'")
+        return [SearchResult(**item) for item in cached]
+    
+    logger.info(f"Cache MISS – Query: '{body.query}' | top_k={body.top_k}")
     result = await request.app.state.search_pipeline.run_async(
         {"text_embedder": {"text": body.query}}
     )
 
     docs = result["retriever"]["documents"][: body.top_k]
     for doc in docs:
-        logger.debug(f"  Score: {doc.score:.4f} | Pfad: {doc.meta.get('file_path')}")
+        logger.debug(f"  Score: {doc.score:.4f} | Path: {doc.meta.get('file_path')}")
 
-    logger.debug(f"Gefundene Dokumente: {len(docs)}")
+    logger.debug(f"Documents found: {len(docs)}")
 
     if not docs:
         raise HTTPException(status_code=404, detail="No matching images found.")
@@ -159,7 +177,7 @@ async def search(request: Request, body: SearchRequest):
         filename = Path(str(doc.meta["file_path"])).name
         file_path = IMAGE_DIR / filename
         if not file_path.exists():
-            logger.warning(f"Datei nicht gefunden: {file_path}")
+            logger.warning(f"File not found: {file_path}")
             continue
         image_b64 = base64.b64encode(file_path.read_bytes()).decode("utf-8")
         results.append(SearchResult(
@@ -171,10 +189,16 @@ async def search(request: Request, body: SearchRequest):
         ))
 
     if not results:
-        logger.warning(f"Keine Ergebnisse für Query: '{body.query}'")
-        raise HTTPException(status_code=404, detail="Dateien nicht lokal vorhanden.")
+        logger.warning(f"No results for Query: '{body.query}'")
+        raise HTTPException(status_code=404, detail="Local files not found.")
 
-    logger.info(f"Suche erfolgreich – {len(results)} Ergebnisse zurückgegeben")
+    # --- Writing results into cache ---
+    # Serialize pydantic object before caching
+    serialized = [r.model_dump() for r in results]
+    cache[cache_key] = serialized
+
+    logger.info(f"Cache WRITE – {len(results)} caching results")
+    logger.info(f"Search successfull – {len(results)} returning results")
     return results
 
 
