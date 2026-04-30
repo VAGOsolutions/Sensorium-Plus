@@ -64,7 +64,7 @@ def root():
     return FileResponse("static/search_index.html")
 
 
-@app.post("/index", status_code=202)
+@app.post("/v1/index", status_code=202)
 async def index_images(
     request: Request,
     files: List[UploadFile] = File(...),
@@ -144,7 +144,7 @@ async def index_images(
     return {"message": f"{len(saved_paths)} images indexed.", "files": saved_paths}
 
 
-@app.post("/search", response_model=List[SearchResult])
+@app.post("/v1/search", response_model=List[SearchResult])
 async def search(request: Request, body: SearchRequest):
 
     logger.info(f"Query: '{body.query}' | top_k={body.top_k}")
@@ -202,7 +202,7 @@ async def search(request: Request, body: SearchRequest):
     return results
 
 
-@app.get("/stats")
+@app.get("/v1/stats")
 async def stats(request: Request):
     count = request.app.state.doc_store.count_documents()
     return {"indexed_images": count}
