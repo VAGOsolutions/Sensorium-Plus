@@ -1,5 +1,6 @@
 import json
 import base64
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional
@@ -33,6 +34,9 @@ async def lifespan(app: FastAPI):
     app.state.search_pipeline.warm_up()
 
     app.state.search_cache = TTLCache(maxsize=256, ttl=600)
+
+    # Create global session id as default
+    app.state.session_id = str(uuid.uuid4())
     print("Ready.")
     yield
 
@@ -52,6 +56,7 @@ app.add_middleware(
 class SearchRequest(BaseModel):
     query: str
     top_k: int = 3
+    session_id: Optional[str] = None
 
 class SearchResult(BaseModel):
     filename: str
@@ -150,10 +155,16 @@ async def index_images(
 @app.post("/v1/search", response_model=List[SearchResult])
 async def search(request: Request, body: SearchRequest):
 
-    logger.info(f"Query: '{body.query}' | top_k={body.top_k}")
+    # Get session id
+    if body.session_id is None:
+        session_id = request.app.state.session_id
+    else:
+        session_id = body.session_id
+
+    logger.info(f"Session ID: {session_id} | Query: '{body.query}' | top_k={body.top_k}")
 
     cache = request.app.state.search_cache
-    cache_key = make_cache_key(body.query, body.top_k)
+    cache_key = make_cache_key(session_id, body.query, body.top_k)
 
     # --- Cache-Lookup ---
     cached = cache.get(cache_key)
