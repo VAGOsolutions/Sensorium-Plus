@@ -75,7 +75,7 @@ Search results are cached in-memory using a TTL cache (`cachetools`). Repeated q
 | Max entries | 256 |
 | TTL | 600s (10 minutes) |
 | Cache key | MD5 hash of normalized query + `top_k` |
-| Invalidation | Cache is cleared automatically on every `/v1/index` call |
+| Invalidation | Cache is cleared automatically on every `/index` call |
 
 ## Notes
 
