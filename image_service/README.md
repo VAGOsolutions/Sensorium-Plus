@@ -43,6 +43,33 @@ All endpoints are versioned under `/v1`.
 | `POST` | `/v1/search` | Search images with a text query |
 | `GET` | `/v1/stats` | Number of indexed images |
 
+# Session-Based Search
+
+Each search request is tied to a global session ID as default, generated once at application startup. This session ID is combined with the query and `top_k` value to form a unique cache key. A session ID can be provided by external applications and services.
+
+## How it works
+
+1. App starts → session ID is generated once and stored in `app.state`
+2. Incoming search request → cache key is built from `session_id + query + top_k`
+3. Cache hit → results returned immediately, pipeline is skipped
+4. Cache miss → pipeline runs, results are stored in cache
+
+## Cache Key
+
+```python
+cache_key = make_cache_key(session_id, query, top_k)
+# e.g. "abc-123:apfel:3"
+```
+
+## Parameters
+
+| Parameter | Type | Description |
+|---|---|---|
+| `query` | `string` | Natural language search query |
+| `top_k` | `int` | Number of results to return |
+| `session_id` | `string` (optional) | Session ID if provided externally |
+
+
 ## Caching
 
 Search results are cached in-memory using a TTL cache (`cachetools`). Repeated queries with the same text and `top_k` value are served directly from cache without hitting the Qdrant index or re-reading images from disk.
@@ -53,6 +80,11 @@ Search results are cached in-memory using a TTL cache (`cachetools`). Repeated q
 | TTL | 600s (10 minutes) |
 | Cache key | MD5 hash of normalized query + `top_k` |
 | Invalidation | Cache is cleared automatically on every `/v1/index` call |
+
+## Notes
+
+- The session ID resets on every application restart
+- Cache entries expire after 5 minutes (TTL)
 
 ## Frontend
 
