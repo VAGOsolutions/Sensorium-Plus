@@ -1,6 +1,7 @@
 import json
 import base64
 import uuid
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional
@@ -161,6 +162,9 @@ async def search(request: Request, body: SearchRequest):
     else:
         session_id = body.session_id
 
+    # measure retrieval time
+    t_start = time.perf_counter()
+
     logger.info(f"Session ID: {session_id} | Query: '{body.query}' | top_k={body.top_k}")
 
     cache = request.app.state.search_cache
@@ -169,7 +173,9 @@ async def search(request: Request, body: SearchRequest):
     # --- Cache-Lookup ---
     cached = cache.get(cache_key)
     if cached is not None:
-        logger.info(f"Cache HIT for '{body.query}'")
+        t_elapsed = time.perf_counter() - t_start
+        logger.info(f"Cache HIT | {t_elapsed * 1000:.1f}ms | Query: '{body.query}'")
+        
         return [SearchResult(**item) for item in cached]
     
     logger.info(f"Cache MISS – Query: '{body.query}' | top_k={body.top_k}")
@@ -213,6 +219,9 @@ async def search(request: Request, body: SearchRequest):
 
     logger.info(f"Cache WRITE – {len(results)} caching results")
     logger.info(f"Search successfull – {len(results)} returning results")
+
+    t_elapsed = time.perf_counter() - t_start
+    logger.info(f"Cache MISS | {t_elapsed * 1000:.1f}ms | Query: '{body.query}'")
     return results
 
 
