@@ -1,5 +1,3 @@
-# Haystack Image Search API
-
 Semantic image search using CLIP embeddings, Haystack, Qdrant and FastAPI.
 
 ## How it works
@@ -35,13 +33,11 @@ docker compose down
 
 ## Endpoints
 
-All endpoints are versioned under `/v1`.
-
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/v1/index` | Upload and index images |
-| `POST` | `/v1/search` | Search images with a text query |
-| `GET` | `/v1/stats` | Number of indexed images |
+| `POST` | `/index` | Upload and index images |
+| `POST` | `/search` | Search images with a text query |
+| `GET` | `/stats` | Number of indexed images |
 
 # Session-Based Search
 
@@ -85,6 +81,53 @@ Search results are cached in-memory using a TTL cache (`cachetools`). Repeated q
 
 - The session ID resets on every application restart
 - Cache entries expire after 5 minutes (TTL)
+
+# Fuzzy Reranker
+
+After the initial CLIP retrieval, results are reranked using fuzzy string matching against the document metadata. This improves result ordering when image filenames, descriptions or keywords partially match the search query.
+
+## How it works
+
+1. CLIP retriever returns top candidates ranked by vector similarity
+2. For each document, a fuzzy score is computed by matching the query against available metadata
+3. The combined score (CLIP score + fuzzy score) determines the final ranking
+4. If no metadata is present, the original CLIP ranking is preserved
+
+## Scoring
+
+```python
+combined_score = clip_score + fuzzy_score
+```
+
+The fuzzy score is calculated using `partial_ratio` from `rapidfuzz`:
+
+| Metadata field | Matching strategy |
+|---|---|
+| `description` | `partial_ratio` against full description |
+| `keywords` | `partial_ratio` per keyword, best match wins |
+| `file_path` | Used as fallback if no other metadata present |
+
+## Example
+
+```
+Query: "roboter ameca"
+
+Before reranking:
+  1. rhino_roboter.jpg                             CLIP: 0.2956
+  2. kreisbeschleuninger_teilchenbeschleuniger.jpg  CLIP: 0.2771
+  3. ameca_roboter.jpg                             CLIP: 0.2092
+
+After reranking:
+  1. ameca_roboter.jpg                             Combined: 0.8821
+  2. rhino_roboter.jpg                             Combined: 0.6201
+  3. kreisbeschleuninger_teilchenbeschleuniger.jpg  Combined: 0.3814
+```
+
+## Notes
+
+- Reranking only runs when at least one document has `description` or `keywords` metadata
+- Uses `rapidfuzz` — no ML model required, runs in microseconds
+- The reranked score replaces the original CLIP score in the response
 
 ## Frontend
 
