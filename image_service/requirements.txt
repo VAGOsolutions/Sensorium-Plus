@@ -8,3 +8,4 @@ tf-keras
 sentence-transformers
 python-dotenv
 cachetools
+rapidfuzz

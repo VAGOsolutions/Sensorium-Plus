@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from pipelines import build_document_store, build_indexing_pipeline, build_search_pipeline
 from cachetools import TTLCache
 from utils.make_cache_key import make_cache_key
+from utils.reranker import fuzzy_rerank
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -191,6 +192,33 @@ async def search(request: Request, body: SearchRequest):
 
     if not docs:
         raise HTTPException(status_code=404, detail="No matching images found.")
+    
+    # --- Fuzzy Reranking if metadata is available ---
+    if any(doc.meta.get("description") or doc.meta.get("keywords") for doc in docs):
+        
+        # Scores before reranking
+        before = [(Path(str(doc.meta["file_path"])).name, doc.score) for doc in docs]
+        
+        docs = fuzzy_rerank(docs=docs, query=body.query)
+        
+        # Scores after reranking
+        after = [(Path(str(doc.meta["file_path"])).name, doc.score) for doc in docs]
+        
+        logger.info(f"Fuzzy Reranking | Query: '{body.query}'")
+        logger.debug("Reihenfolge vor Reranking:")
+        for i, (name, score) in enumerate(before, 1):
+            logger.debug(f"  {i}. {name} | CLIP Score: {score:.4f}")
+        logger.debug("Reihenfolge nach Reranking:")
+        for i, (name, score) in enumerate(after, 1):
+            logger.debug(f"  {i}. {name} | Combined Score: {score:.4f}")
+
+        # # check if retrieval order has changed
+        before_order = [name for name, _ in before]
+        after_order = [name for name, _ in after]
+        if before_order != after_order:
+            logger.info(f"Reranking hat Reihenfolge verändert: {before_order} → {after_order}")
+        else:
+            logger.info("Reranking hat Reihenfolge nicht verändert")
 
     results = []
     for doc in docs:
