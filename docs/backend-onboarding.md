@@ -125,7 +125,7 @@ Here are the pending tasks for us:
 
 | # | Task | Status | Description |
 |---|------|--------|-------------|
-| 0 | **Database Decision** | ✅ Done | Qdrant for image vectors; session history in-memory |
+| 0 | **Database Decision** | ✅ Done | Qdrant for image vectors; session history with SQLite |
 | 1 | **Request Size Limits** | ✅ Done | Middleware added to limit request size |
 | 2 | **Session + Chat History** | ✅ Done | Server-side session store; Unity sends `session_id`, backend manages history |
 | 3 | **Image Upload Endpoint** | ✅ Done | Handled by image service `/index` endpoint |
@@ -154,11 +154,11 @@ Here are the pending tasks for us:
               │ Image Service       │
               │ (Haystack + Qdrant) │
               │       ✅ Done       │
-              └────────┬────────────┘
-                       │
-              ┌────────▼────────────┐
-              │ Task 6: LLM         │
-              │ Function Calling    │
-              │     🔲 Open         │
               └─────────────────────┘
+                       
+                                                ┌─────────────────────┐
+                                                │ Task 6: LLM         │
+                                                │ Function Calling    │
+                                                │     🔲 Open         │
+                                                └─────────────────────┘
 ```
