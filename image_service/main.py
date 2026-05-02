@@ -216,7 +216,7 @@ async def search(request: Request, body: SearchRequest):
     return results
 
 
-@app.get("/v1/stats")
+@app.get("/stats")
 async def stats(request: Request):
     count = request.app.state.doc_store.count_documents()
     return {"indexed_images": count}
