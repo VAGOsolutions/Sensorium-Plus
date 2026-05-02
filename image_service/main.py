@@ -72,7 +72,7 @@ def root():
     return FileResponse("static/search_index.html")
 
 
-@app.post("/v1/index", status_code=202)
+@app.post("/index", status_code=202)
 async def index_images(
     request: Request,
     files: List[UploadFile] = File(...),
@@ -152,7 +152,7 @@ async def index_images(
     return {"message": f"{len(saved_paths)} images indexed.", "files": saved_paths}
 
 
-@app.post("/v1/search", response_model=List[SearchResult])
+@app.post("/search", response_model=List[SearchResult])
 async def search(request: Request, body: SearchRequest):
 
     # Get session id
