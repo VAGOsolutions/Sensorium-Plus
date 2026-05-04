@@ -6,7 +6,7 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form
 
-from models import SynthesizeRequest
+from services.models import SynthesizeRequest
 
 logger = logging.getLogger(__name__)
 router = APIRouter()

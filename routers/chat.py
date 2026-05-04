@@ -11,11 +11,11 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import StreamingResponse
 
-from models import Message, ChatRequest
-from state import AppState, search_documents
-from session_service import SessionService
-from logger import get_interaction_logger
-from utils import strip_emojis
+from services.models import Message, ChatRequest
+from services.state import AppState, search_documents
+from services.session_service import SessionService
+from services.logger import get_interaction_logger
+from services.utils import strip_emojis
 
 logger = logging.getLogger(__name__)
 router = APIRouter()

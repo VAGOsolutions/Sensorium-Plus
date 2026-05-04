@@ -19,9 +19,9 @@ from fastapi.exceptions import RequestValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
 from dotenv import load_dotenv
 
-from database import init_db
-from session_service import SessionService
-from state import (
+from services.database import init_db
+from services.session_service import SessionService
+from services.state import (
     AppState,
     initialize_rag_system,
     initialize_speech_service,

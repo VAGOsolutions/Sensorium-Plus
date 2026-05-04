@@ -181,7 +181,7 @@ def test_session():
     report("POST /session/create returns 200", r.status_code == 200)
     report("Response contains session_id", r.json().get("session_id") == sid)
 
-    db_path = os.path.join(os.path.dirname(__file__), "sensorium.db")
+    db_path = os.path.join(os.path.dirname(__file__), "..", "sensorium.db")
     if os.path.exists(db_path):
         conn = sqlite3.connect(db_path)
         row = conn.execute(
@@ -235,7 +235,7 @@ def test_chat_stream(session_id: str):
     report("Follow-up request returns 200", r2.status_code == 200)
 
     # Verify DB has messages
-    db_path = os.path.join(os.path.dirname(__file__), "sensorium.db")
+    db_path = os.path.join(os.path.dirname(__file__), "..", "sensorium.db")
     if os.path.exists(db_path):
         conn = sqlite3.connect(db_path)
         count = conn.execute(
@@ -280,7 +280,7 @@ def test_voice_pipeline(audio_path: str | None, session_id: str):
         report("Returns tts_voice", bool(data.get("tts_voice")))
 
         # Verify session got updated with voice pipeline messages
-        db_path = os.path.join(os.path.dirname(__file__), "sensorium.db")
+        db_path = os.path.join(os.path.dirname(__file__), "..", "sensorium.db")
         if os.path.exists(db_path):
             conn = sqlite3.connect(db_path)
             count = conn.execute(

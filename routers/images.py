@@ -5,7 +5,7 @@ import logging
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 
-from models import ImageSearchRequest
+from services.models import ImageSearchRequest
 
 logger = logging.getLogger(__name__)
 router = APIRouter()

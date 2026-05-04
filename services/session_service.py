@@ -1,6 +1,6 @@
 import aiosqlite
 import time
-from database import DB_PATH
+from services.database import DB_PATH
 
 
 class SessionService:

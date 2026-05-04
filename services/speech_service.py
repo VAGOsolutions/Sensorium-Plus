@@ -19,7 +19,7 @@ from typing import Optional
 import edge_tts
 from faster_whisper import WhisperModel
 
-from utils import clean_for_tts
+from services.utils import clean_for_tts
 
 logger = logging.getLogger(__name__)
 

@@ -93,3 +93,9 @@ Sensorium-/
 
 # Image service binary assets
 image_service/images/
+
+# Runtime databases
+sensorium.db
+
+# Build artifacts
+*.egg-info/

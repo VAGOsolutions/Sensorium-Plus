@@ -27,9 +27,8 @@ logger = logging.getLogger(__name__)
 try:
     import chromadb
     from chromadb.config import Settings
-    # Import embedding_client from parent directory (shared with app.py)
     sys.path.insert(0, str(Path(__file__).parent.parent))
-    from embedding_client import RunPodEmbeddingClient
+    from services.embedding_client import RunPodEmbeddingClient
     # Local imports
     from document_parsers import parse_document
     from text_chunker import chunk_text

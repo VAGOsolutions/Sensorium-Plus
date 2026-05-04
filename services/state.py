@@ -9,8 +9,8 @@ from pydantic import BaseModel, ConfigDict
 import chromadb
 from chromadb.config import Settings
 
-from embedding_client import RunPodEmbeddingClient
-from speech_service import SpeechService
+from services.embedding_client import RunPodEmbeddingClient
+from services.speech_service import SpeechService
 
 logger = logging.getLogger(__name__)
 
@@ -83,13 +83,13 @@ def initialize_speech_service() -> Optional[SpeechService]:
 def load_few_shot_messages(profile: str = "adults") -> List[Dict]:
     """Load few-shot messages based on audience profile."""
     profile_files = {
-        "children": "few_shot_children.json",
-        "students": "few_shot_students.json",
-        "adults": "few_shot_prompt.json",
-        "experts": "few_shot_experts.json",
+        "children": "prompts/children.json",
+        "students": "prompts/students.json",
+        "adults": "prompts/adults.json",
+        "experts": "prompts/experts.json",
     }
 
-    filepath = profile_files.get(profile, "few_shot_prompt.json")
+    filepath = profile_files.get(profile, "prompts/adults.json")
 
     try:
         with open(filepath, "r", encoding="utf-8") as f:
