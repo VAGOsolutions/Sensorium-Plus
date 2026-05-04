@@ -90,3 +90,6 @@ test_output/
 
 # External repos
 Sensorium-/
+
+# Image service binary assets
+image_service/images/
