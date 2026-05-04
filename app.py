@@ -6,12 +6,7 @@ Museum Chat API with RAG and Speech
 from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
-# packages needed for file size middleware
-from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse
-from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
-
-from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Dict, Any, Optional
@@ -122,6 +117,7 @@ with audience-adapted answers, optionally enriched by RAG retrieval from the mus
 | `GET /health` | Check backend readiness (LLM, RAG, Speech) |
 | `POST /chat/stream` | Text chat with SSE streaming |
 | `POST /chat/voice` | Voice pipeline: Audio in → STT → LLM → TTS → Audio + Text out |
+| `POST /speech/transcribe` | Standalone STT: audio file → transcribed text |
 | `POST /speech/synthesize` | Standalone TTS: text → base64 MP3 |
 
 ## Audience Profiles
@@ -705,6 +701,8 @@ async def health(request: Request):
             "GET  /health",
             "POST /chat/stream",
             "POST /chat/voice",
+            "POST /speech/transcribe",
+            "POST /speech/synthesize",
             "GET  /demo",
         ],
         "llm": {
@@ -793,6 +791,56 @@ async def speech_synthesize(request_body: SynthesizeRequest, request: Request):
         raise HTTPException(status_code=500, detail=f"Synthesis failed: {str(e)}")
 
 
+@app.post("/speech/transcribe")
+async def speech_transcribe(
+    request: Request,
+    audio: UploadFile = File(..., description="Audio file to transcribe (wav, mp3, ogg, webm)"),
+    language: Optional[str] = Form(default=None, description="Language code (e.g. 'de', 'en'). None for auto-detect."),
+):
+    """
+    Standalone Speech-to-Text endpoint.
+
+    Accepts an audio file and returns the transcribed text plus metadata.
+    Unity can call this independently, then pass the text to `/chat/stream`.
+
+    Returns JSON:
+    ```json
+    {
+      "text": "Was ist das für ein Roboter?",
+      "language": "de",
+      "language_probability": 0.98,
+      "duration": 2.35,
+      "segments": [{"start": 0.0, "end": 2.35, "text": "Was ist das für ein Roboter?"}]
+    }
+    ```
+    """
+    state = request.app.state.shared
+
+    if state.speech_service is None:
+        raise HTTPException(status_code=503, detail="Speech service not available")
+
+    audio_bytes = await audio.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Empty audio file")
+
+    logger.info(f"STT request: filename={audio.filename}, size={len(audio_bytes)} bytes, language={language}")
+
+    try:
+        result = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: state.speech_service.transcribe(audio_bytes, language=language),
+        )
+    except Exception as e:
+        logger.error(f"STT transcription failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Transcription failed: {str(e)}")
+
+    if not result.get("text", "").strip():
+        raise HTTPException(status_code=400, detail="Could not recognize any speech in the audio")
+
+    logger.info(f"STT result: lang={result.get('language')}, duration={result.get('duration')}s, text='{result['text'][:80]}'")
+    return result
+
+
 async def generate_full_response(chat_request: ChatRequest, app_state: AppState) -> str:
     """
     Generate a complete (non-streaming) LLM response.
@@ -824,36 +872,39 @@ async def chat_voice(
     tts_rate: str = Form(default="+0%", description="TTS speech rate"),
     conversation_history: Optional[str] = Form(
         default=None,
-        description='JSON array of previous messages, e.g. [{"role":"user","content":"Hi"},{"role":"assistant","content":"Hello!"}]',
+        description='JSON array of previous messages (fallback when no session_id)',
     ),
 ):
     """
     Full Voice Pipeline: Audio In → Text Out + Audio Out.
-    
+
     1. Transcribes the uploaded audio to text (STT)
-    2. Sends the text to the chatbot (LLM + RAG) including conversation history
+    2. Sends the text to the chatbot (LLM + RAG) with conversation context
     3. Converts the response to speech (TTS)
     4. Returns both text and audio
-    
-    This is the main endpoint for the owl voice interaction:
-    - Visitors speak to the owl (captured as audio)
-    - The owl responds with text (displayed on glass screen) and voice (played through speakers)
-    
-    **Multi-turn conversations**: Pass previous messages via `conversation_history` (JSON string).
-    The new user utterance (from STT) is automatically appended.
+
+    **Session mode** (recommended): pass `session_id` — backend loads history
+    from DB, appends the new exchange, and persists it. Unity only needs to
+    send the session_id, not the full conversation history.
+
+    **Stateless mode** (legacy): omit `session_id` and optionally pass
+    `conversation_history` as a JSON string. Nothing is persisted.
+
+    For finer control, use the split endpoints instead:
+    `POST /speech/transcribe` → `POST /chat/stream` → `POST /speech/synthesize`
     """
     state = request.app.state.shared
-    
+
     if state.speech_service is None:
         raise HTTPException(status_code=503, detail="Speech service not available")
-    
+
     # ── Step 1: Speech-to-Text ──
     audio_bytes = await audio.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Empty audio file")
-    
+
     logger.info(f"Voice pipeline: STT starting (size={len(audio_bytes)} bytes)")
-    
+
     try:
         stt_result = await asyncio.get_event_loop().run_in_executor(
             None,
@@ -862,55 +913,56 @@ async def chat_voice(
     except Exception as e:
         logger.error(f"Voice pipeline STT failed: {e}")
         raise HTTPException(status_code=500, detail=f"Speech recognition failed: {str(e)}")
-    
+
     user_text = stt_result.get("text", "").strip()
     if not user_text:
         raise HTTPException(status_code=400, detail="Could not recognize any speech in the audio")
-    
+
     logger.info(f"Voice pipeline: STT result = '{user_text}'")
-    
-    # ── Parse conversation history ──
-    if session_id:
-        all_messages = [Message(role="user", content=user_text)]
-    else:
+
+    # ── Build messages for LLM ──
+    # With session_id: generate_stream loads history from DB via ChatRequest.session_id
+    # Without session_id: parse inline conversation_history (legacy / stateless)
+    all_messages = [Message(role="user", content=user_text)]
+
+    if not session_id and conversation_history:
         history_messages: List[Message] = []
-        if conversation_history:
-            try:
-                raw = json.loads(conversation_history)
-                if isinstance(raw, list):
-                    for msg in raw:
-                        role = msg.get("role", "")
-                        content = msg.get("content", "")
-                        if role in ("user", "assistant") and content:
-                            history_messages.append(Message(role=role, content=content))
-                    logger.info(f"Voice pipeline: loaded {len(history_messages)} history messages")
-            except (json.JSONDecodeError, TypeError) as e:
-                logger.warning(f"Voice pipeline: invalid conversation_history, ignoring: {e}")
-    
-        # Build full message list: history + new user message
-        all_messages = history_messages + [Message(role="user", content=user_text)]
-    
+        try:
+            raw = json.loads(conversation_history)
+            if isinstance(raw, list):
+                for msg in raw:
+                    role = msg.get("role", "")
+                    content = msg.get("content", "")
+                    if role in ("user", "assistant") and content:
+                        history_messages.append(Message(role=role, content=content))
+                logger.info(f"Voice pipeline: loaded {len(history_messages)} inline history messages")
+        except (json.JSONDecodeError, TypeError) as e:
+            logger.warning(f"Voice pipeline: invalid conversation_history, ignoring: {e}")
+        all_messages = history_messages + all_messages
+
     # ── Step 2: Chat with LLM ──
+    # Pass session_id through so generate_stream handles DB history + persistence
     chat_request = ChatRequest(
         messages=all_messages,
-        stream=True,  # We use streaming internally but collect full response
+        stream=True,
         audience=audience,
         rag=rag,
+        session_id=session_id,
     )
-    
-    logger.info(f"Voice pipeline: LLM request (audience={audience}, rag={rag}, msgs={len(all_messages)})")
-    
+
+    logger.info(f"Voice pipeline: LLM request (audience={audience}, rag={rag}, session={session_id}, msgs={len(all_messages)})")
+
     try:
         llm_response = await generate_full_response(chat_request, state)
     except Exception as e:
         logger.error(f"Voice pipeline LLM failed: {e}")
         raise HTTPException(status_code=500, detail=f"Chat generation failed: {str(e)}")
-    
+
     if not llm_response.strip():
         raise HTTPException(status_code=500, detail="LLM returned empty response")
-    
+
     logger.info(f"Voice pipeline: LLM response length = {len(llm_response)}")
-    
+
     # ── Step 3: Text-to-Speech ──
     try:
         tts_result = await state.speech_service.synthesize(
@@ -922,9 +974,9 @@ async def chat_voice(
     except Exception as e:
         logger.error(f"Voice pipeline TTS failed: {e}")
         raise HTTPException(status_code=500, detail=f"Speech synthesis failed: {str(e)}")
-    
+
     logger.info("Voice pipeline: Complete")
-    
+
     return {
         "user_text": user_text,
         "user_language": stt_result.get("language", ""),
