@@ -356,6 +356,55 @@ def test_split_flow(audio_path: str | None):
 
 # ── Request size limit ───────────────────────────────────────────────────────
 
+def test_image_search(health_data: dict):
+    """Test /images/search proxy endpoint."""
+    header("Image Search")
+
+    img_info = health_data.get("image_service", {})
+    configured = img_info.get("configured", False)
+    reachable = img_info.get("reachable", False)
+
+    report("Image service configured", configured,
+           f"url={img_info.get('url')}")
+
+    if not configured:
+        skip("Image search tests", "(IMAGE_SERVICE_URL not set)")
+        return
+
+    if not reachable:
+        r = post_json("/images/search", {"query": "Roboter", "top_k": 3})
+        # Port may be occupied by another service (404→[]), or truly unreachable (503/504)
+        acceptable = r.status_code in (200, 503, 504)
+        report("Handles unreachable image service gracefully",
+               acceptable,
+               f"status={r.status_code}")
+        skip("Image search result tests", "(image service /stats not responding)")
+        return
+
+    report("Image service reachable", True,
+           f"indexed={img_info.get('indexed_images')}")
+
+    # Search for something
+    r = post_json("/images/search", {"query": "Roboter", "top_k": 3})
+    report("POST /images/search returns 200", r.status_code == 200)
+
+    results = r.json()
+    if isinstance(results, list) and len(results) > 0:
+        report("Returns image results", True, f"count={len(results)}")
+        first = results[0]
+        report("Result has filename", bool(first.get("filename")))
+        report("Result has image_base64", len(first.get("image_base64", "")) > 100)
+        report("Result has score", first.get("score") is not None)
+    elif isinstance(results, list):
+        report("Returns empty list (no indexed images?)", True, "count=0")
+    else:
+        report("Returns valid response", False, f"type={type(results)}")
+
+    # Validation: empty query
+    r_bad = post_json("/images/search", {"query": "", "top_k": 3})
+    report("Rejects empty query (422)", r_bad.status_code == 422)
+
+
 def test_upload_limit():
     """Test that oversized requests are rejected."""
     header("Upload Size Limit")
@@ -380,7 +429,7 @@ def main():
     parser = argparse.ArgumentParser(description="Sensorium backend endpoint tests")
     parser.add_argument("--full", action="store_true",
                         help="Run full tests including LLM (needs RunPod online)")
-    parser.add_argument("--only", choices=["speech", "session", "chat", "voice", "split", "limit"],
+    parser.add_argument("--only", choices=["speech", "session", "chat", "voice", "split", "limit", "images"],
                         help="Only run a specific test group")
     args = parser.parse_args()
 
@@ -413,7 +462,11 @@ def main():
     if run_all or args.only == "limit":
         test_upload_limit()
 
-    # 4. Session
+    # 4. Image search
+    if run_all or args.only == "images":
+        test_image_search(health_data)
+
+    # 5. Session
     session_id = None
     if run_all or args.only == "session":
         session_id = test_session()
