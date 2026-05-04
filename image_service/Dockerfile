@@ -3,7 +3,9 @@ FROM python:3.12-slim
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir --timeout=120 -r requirements.txt
+RUN pip install --no-cache-dir --timeout=300 --retries=3 \
+    torch torchvision --index-url https://download.pytorch.org/whl/cpu && \
+    pip install --no-cache-dir --timeout=300 --retries=3 -r requirements.txt
 
 COPY . .
 

@@ -8,13 +8,11 @@ Additionally, a single page website offers the possibility to bulk index images 
 
 ## Setup
 
-Create a `.env` file in the project root:
+Copy `env.example` to `.env` and fill in the secrets:
+```bash
+cp env.example .env
 ```
-QDRANT_API_KEY=your-api-key
-HF_TOKEN=your-api-key
-TF_ENABLE_ONEDNN_OPTS=0
-HF_HUB_DISABLE_SYMLINKS_WARNING=1
-```
+Ask Lucas or Yoli for the `QDRANT_API_KEY`. For `HF_TOKEN`, create a read-only token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens).
 
 ## Running
 
