@@ -269,6 +269,33 @@
 
     .btn-icon:hover { color: var(--text); background: var(--surface-hover); border-color: var(--text-muted); }
 
+    /* Exhibit images returned by /chat/voice (tool calling) */
+    .message-images {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .exhibit-image {
+      max-width: 360px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      overflow: hidden;
+    }
+    .exhibit-image img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .exhibit-image-caption {
+      padding: 8px 12px;
+      font-size: 12px;
+      color: var(--text-muted);
+      border-top: 1px solid var(--border);
+    }
+    .exhibit-image-caption strong { color: var(--text); font-weight: 500; }
+
     .processing-indicator {
       align-self: flex-start;
       display: flex;
@@ -588,7 +615,7 @@
       if (emptyState) emptyState.style.display = 'none';
     }
 
-    function addMessage(role, text, audioBase64, meta) {
+    function addMessage(role, text, audioBase64, meta, images) {
       hideEmptyState();
       const msg = document.createElement('div');
       msg.className = `message ${role}`;
@@ -604,7 +631,29 @@
       msg.appendChild(label);
       msg.appendChild(bubble);
 
-      // Meta info (language, voice, etc.)
+      if (role === 'owl' && Array.isArray(images) && images.length > 0) {
+        const imagesEl = document.createElement('div');
+        imagesEl.className = 'message-images';
+        for (const img of images) {
+          if (!img.image_base64) continue;
+          const card = document.createElement('div');
+          card.className = 'exhibit-image';
+          const imgEl = document.createElement('img');
+          imgEl.src = `data:image/jpeg;base64,${img.image_base64}`;
+          imgEl.alt = img.filename || 'exhibit image';
+          card.appendChild(imgEl);
+          if (img.description || img.filename) {
+            const cap = document.createElement('div');
+            cap.className = 'exhibit-image-caption';
+            const desc = img.description ? `: ${img.description}` : '';
+            cap.innerHTML = `<strong>${img.filename || 'Exhibit'}</strong>${desc}`;
+            card.appendChild(cap);
+          }
+          imagesEl.appendChild(card);
+        }
+        msg.appendChild(imagesEl);
+      }
+
       if (meta) {
         const metaEl = document.createElement('div');
         metaEl.className = 'message-meta';
@@ -612,7 +661,6 @@
         msg.appendChild(metaEl);
       }
 
-      // Add play button for owl responses with audio
       if (role === 'owl' && audioBase64) {
         const actions = document.createElement('div');
         actions.className = 'message-actions';
@@ -697,7 +745,6 @@
       formData.append('rag', rag);
       formData.append('language', language);
 
-      // Send conversation history for multi-turn
       if (conversationMessages.length > 0) {
         formData.append('conversation_history', JSON.stringify(conversationMessages));
       }
@@ -718,17 +765,16 @@
 
         const data = await res.json();
 
-        // Add user message with STT meta
         const langLabel = data.user_language === 'de' ? 'Deutsch' : data.user_language === 'en' ? 'English' : data.user_language;
         addMessage('user', data.user_text, null, `<span>STT: ${langLabel}</span>`);
         conversationMessages.push({ role: 'user', content: data.user_text });
 
-        // Add owl response with TTS meta
-        const voiceMeta = `<span>Stimme: ${data.tts_voice || '—'}</span>`;
-        addMessage('owl', data.response_text, data.audio_base64, voiceMeta);
+        const imgCount = Array.isArray(data.images) ? data.images.length : 0;
+        const imgMeta = imgCount > 0 ? ` &middot; <span>${imgCount} Bild${imgCount > 1 ? 'er' : ''}</span>` : '';
+        const voiceMeta = `<span>Stimme: ${data.tts_voice || '—'}</span>${imgMeta}`;
+        addMessage('owl', data.response_text, data.audio_base64, voiceMeta, data.images);
         conversationMessages.push({ role: 'assistant', content: data.response_text });
 
-        // Auto-play response
         setPipelineStep('done');
         if (data.audio_base64) {
           playAudio(data.audio_base64);
@@ -762,7 +808,6 @@
       setInputsDisabled(true);
 
       try {
-        // Step 1: Get LLM response via streaming
         const chatRes = await fetch(`${API}/chat/stream`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -779,14 +824,12 @@
 
         if (!chatRes.ok) throw new Error(`Chat error ${chatRes.status}`);
 
-        // Read streaming response
         const reader = chatRes.body.getReader();
         const decoder = new TextDecoder();
         let fullResponse = '';
 
         removeProcessingIndicator();
 
-        // Create owl message bubble for progressive display
         hideEmptyState();
         const msg = document.createElement('div');
         msg.className = 'message owl';
@@ -797,33 +840,63 @@
         bubble.className = 'message-bubble';
         msg.appendChild(label);
         msg.appendChild(bubble);
+        // Image cards rendered BEFORE the bubble so the visitor sees the image first.
+        const imagesEl = document.createElement('div');
+        imagesEl.className = 'message-images';
+        imagesEl.style.display = 'none';
+        msg.insertBefore(imagesEl, bubble);
         chatContainer.appendChild(msg);
+
+        // Image events are ~270KB base64 and can span multiple reader.read() chunks —
+        // buffer until we have complete newline-terminated lines before parsing.
+        let buffer = '';
+
+        const processSseLine = (line) => {
+          if (!line.startsWith('data: ')) return;
+          const payload = line.slice(6);
+          if (payload === '[DONE]') return;
+          let data;
+          try { data = JSON.parse(payload); } catch (_) { return; }
+          if (data.content) {
+            fullResponse += data.content;
+            bubble.textContent = fullResponse;
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+          }
+          if (data.image && data.image.image_base64) {
+            const img = data.image;
+            const card = document.createElement('div');
+            card.className = 'exhibit-image';
+            const imgEl = document.createElement('img');
+            imgEl.src = `data:image/jpeg;base64,${img.image_base64}`;
+            imgEl.alt = img.filename || 'exhibit image';
+            card.appendChild(imgEl);
+            if (img.description || img.filename) {
+              const cap = document.createElement('div');
+              cap.className = 'exhibit-image-caption';
+              const desc = img.description ? `: ${img.description}` : '';
+              cap.innerHTML = `<strong>${img.filename || 'Exhibit'}</strong>${desc}`;
+              card.appendChild(cap);
+            }
+            imagesEl.appendChild(card);
+            imagesEl.style.display = '';
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+          }
+          if (data.error) throw new Error(data.error);
+        };
 
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          const chunk = decoder.decode(value, { stream: true });
-          const lines = chunk.split('\n');
-          for (const line of lines) {
-            if (line.startsWith('data: ')) {
-              try {
-                const data = JSON.parse(line.slice(6));
-                if (data.content) {
-                  fullResponse += data.content;
-                  bubble.textContent = fullResponse;
-                  chatContainer.scrollTop = chatContainer.scrollHeight;
-                }
-                if (data.error) throw new Error(data.error);
-              } catch (e) {
-                if (e.message && !e.message.includes('JSON')) throw e;
-              }
-            }
-          }
+          buffer += decoder.decode(value, { stream: true });
+          // Process every complete line; keep any trailing incomplete line in buffer
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          for (const line of lines) processSseLine(line);
         }
+        if (buffer) processSseLine(buffer);
 
         conversationMessages.push({ role: 'assistant', content: fullResponse });
 
-        // Step 2: Generate TTS for the response
         if (fullResponse.trim()) {
           setPipelineStep('tts');
           setStatus('processing', 'Generiere Sprache...');
@@ -838,7 +911,6 @@
             if (ttsRes.ok) {
               const ttsData = await ttsRes.json();
               if (ttsData.audio_base64) {
-                // Add meta + play button
                 const meta = document.createElement('div');
                 meta.className = 'message-meta';
                 meta.innerHTML = `<span>Stimme: ${ttsData.voice || '—'}</span>`;
@@ -853,7 +925,6 @@
                 actions.appendChild(playBtn);
                 msg.appendChild(actions);
 
-                // Auto-play
                 playAudio(ttsData.audio_base64);
               }
             }

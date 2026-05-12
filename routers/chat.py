@@ -16,6 +16,7 @@ from services.state import AppState, search_documents
 from services.session_service import SessionService
 from services.logger import get_interaction_logger
 from services.utils import strip_emojis
+from services.tools import detect_image_intent, execute_image_search
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -28,6 +29,41 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
 
     logger.info(f"[{session_id}] Using RunPod model endpoint")
     logger.info(f"Using audience profile: {request.audience}")
+
+    # Tool-calling pre-step: image event is emitted BEFORE text chunks so
+    # the client can display it while the LLM is still streaming the reply.
+    last_user = next(
+        (m for m in reversed(request.messages) if m.role == "user"),
+        None,
+    ) if request.messages else None
+    if last_user:
+        try:
+            search_query = await detect_image_intent(
+                last_user.content, app_state, audience=request.audience
+            )
+            if search_query:
+                images, image_context = await execute_image_search(
+                    search_query, app_state, top_k=1
+                )
+                if images and image_context:
+                    img = images[0]
+                    image_event = {
+                        "image": {
+                            "filename": img.get("filename"),
+                            "image_base64": img.get("image_base64"),
+                            "description": img.get("description"),
+                            "score": img.get("score"),
+                            "keywords": img.get("keywords", []),
+                        }
+                    }
+                    yield f"data: {json.dumps(image_event)}\n\n"
+                    request.messages = [Message(role="system", content=image_context)] + list(request.messages)
+                    logger.info(
+                        f"Stream tool calling: image emitted ({img.get('filename')}) "
+                        f"and context injected"
+                    )
+        except Exception as e:
+            logger.warning(f"Stream tool calling failed, continuing without: {e}")
 
     history_messages = []
     if request.session_id:
@@ -100,21 +136,30 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
             except Exception as e:
                 logger.error(f"RAG search failed: {e}. Continuing without RAG context.")
 
-    full_messages = [system_message]
+    # Qwen3.5 enforces exactly one system message at the beginning. Combine
+    # audience prompt + RAG context + any caller-injected system messages.
+    system_parts = [system_content]
 
     if rag_context:
-        rag_system_message = {
-            "role": "system",
-            "content": f"Answer the question based on the following reference documents:\n\n{rag_context}\n\nPlease provide accurate and well-founded answers based on the reference documents.",
-        }
-        full_messages.append(rag_system_message)
+        system_parts.append(
+            "Answer the question based on the following reference documents:\n\n"
+            f"{rag_context}\n\n"
+            "Please provide accurate and well-founded answers based on the reference documents."
+        )
 
-    full_messages.extend([msg.model_dump() for msg in request.messages])
+    user_assistant_messages = []
+    for msg in request.messages:
+        if msg.role == "system":
+            system_parts.append(msg.content)
+        else:
+            user_assistant_messages.append(msg.model_dump())
 
-    api_messages = []
-    for i, msg in enumerate(full_messages):
+    combined_system = "\n\n".join(p for p in system_parts if p)
+
+    api_messages = [{"role": "system", "content": combined_system}]
+    for i, msg in enumerate(user_assistant_messages):
         content = msg["content"]
-        if msg["role"] == "user" and i == len(full_messages) - 1:
+        if msg["role"] == "user" and i == len(user_assistant_messages) - 1:
             content = "/nothink " + content
             logger.info("Added /nothink prefix to disable model thinking process")
         api_messages.append({"role": msg["role"], "content": content})
@@ -126,6 +171,8 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
         "temperature": app_state.llm_temperature,
         "top_p": app_state.llm_top_p,
         "max_tokens": app_state.llm_max_tokens,
+        # Disable Qwen3.5 thinking mode — otherwise reasoning tokens exhaust max_tokens.
+        "chat_template_kwargs": {"enable_thinking": False},
     }
 
     logger.info(f"Making request to RunPod with {len(api_messages)} messages")
@@ -143,7 +190,8 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
                 if response.status_code != 200:
                     error_detail = f"RunPod API request failed with status {response.status_code}"
                     try:
-                        error_body = await response.text()
+                        await response.aread()
+                        error_body = response.text
                         error_detail += f": {error_body}"
                         logger.error(f"Error response body: {error_body}")
                     except Exception as read_error:
@@ -309,12 +357,17 @@ async def chat_voice(
     ),
 ):
     """
-    Full Voice Pipeline: Audio In → Text Out + Audio Out.
+    Full Voice Pipeline: Audio In → Text Out + Audio Out + (optional) Image.
 
     1. Transcribes the uploaded audio to text (STT)
-    2. Sends the text to the chatbot (LLM + RAG) with conversation context
-    3. Converts the response to speech (TTS)
-    4. Returns both text and audio
+    2. LLM decides whether to fetch an exhibit image to accompany the
+       response (one image max, only when the visitor asks about a known exhibit)
+    3. Sends the text to the chatbot (LLM + RAG) with conversation context
+    4. Converts the response to speech (TTS)
+    5. Returns text, audio, and optional image(s)
+
+    Response includes an `images` field (list, possibly empty). When non-empty,
+    Unity should display the image alongside the text response.
 
     **Session mode** (recommended): pass `session_id` — backend loads history
     from DB, appends the new exchange, and persists it. Unity only needs to
@@ -331,7 +384,6 @@ async def chat_voice(
     if state.speech_service is None:
         raise HTTPException(status_code=503, detail="Speech service not available")
 
-    # ── Step 1: Speech-to-Text ──
     audio_bytes = await audio.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Empty audio file")
@@ -353,8 +405,29 @@ async def chat_voice(
 
     logger.info(f"Voice pipeline: STT result = '{user_text}'")
 
-    # ── Build messages for LLM ──
+    images_for_response: List[dict] = []
+    image_context: Optional[str] = None
+
+    logger.info("Voice pipeline: tool-calling pre-step (LLM image-intent detection)")
+    try:
+        search_query = await detect_image_intent(user_text, state, audience=audience)
+        if search_query:
+            images_for_response, image_context = await execute_image_search(
+                search_query, state, top_k=1
+            )
+            if images_for_response:
+                img = images_for_response[0]
+                logger.info(
+                    f"Voice pipeline: image attached — {img.get('filename')} "
+                    f"(score={img.get('score')})"
+                )
+    except Exception as e:
+        logger.warning(f"Voice pipeline: tool calling failed, continuing without: {e}")
+
     all_messages = [Message(role="user", content=user_text)]
+
+    if image_context:
+        all_messages.insert(0, Message(role="system", content=image_context))
 
     if not session_id and conversation_history:
         history_messages: List[Message] = []
@@ -371,7 +444,6 @@ async def chat_voice(
             logger.warning(f"Voice pipeline: invalid conversation_history, ignoring: {e}")
         all_messages = history_messages + all_messages
 
-    # ── Step 2: Chat with LLM ──
     chat_request = ChatRequest(
         messages=all_messages,
         stream=True,
@@ -380,7 +452,11 @@ async def chat_voice(
         session_id=session_id,
     )
 
-    logger.info(f"Voice pipeline: LLM request (audience={audience}, rag={rag}, session={session_id}, msgs={len(all_messages)})")
+    logger.info(
+        f"Voice pipeline: LLM request "
+        f"(audience={audience}, rag={rag}, session={session_id}, "
+        f"msgs={len(all_messages)}, has_image_context={image_context is not None})"
+    )
 
     try:
         llm_response = await generate_full_response(chat_request, state)
@@ -393,7 +469,6 @@ async def chat_voice(
 
     logger.info(f"Voice pipeline: LLM response length = {len(llm_response)}")
 
-    # ── Step 3: Text-to-Speech ──
     try:
         tts_result = await state.speech_service.synthesize(
             text=llm_response,
@@ -405,7 +480,10 @@ async def chat_voice(
         logger.error(f"Voice pipeline TTS failed: {e}")
         raise HTTPException(status_code=500, detail=f"Speech synthesis failed: {str(e)}")
 
-    logger.info("Voice pipeline: Complete")
+    logger.info(
+        f"Voice pipeline: Complete (response_len={len(llm_response)}, "
+        f"images={len(images_for_response)})"
+    )
 
     return {
         "user_text": user_text,
@@ -414,4 +492,5 @@ async def chat_voice(
         "audio_base64": tts_result.get("audio_base64", ""),
         "audio_format": tts_result.get("audio_format", "mp3"),
         "tts_voice": tts_result.get("voice", ""),
+        "images": images_for_response,
     }

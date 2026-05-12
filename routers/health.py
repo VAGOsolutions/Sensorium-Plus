@@ -10,7 +10,7 @@ from fastapi.responses import RedirectResponse
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-VERSION = "3.2.0"
+VERSION = "3.3.0"
 
 
 @router.get("/")

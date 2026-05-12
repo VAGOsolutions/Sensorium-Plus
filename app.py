@@ -35,9 +35,6 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-# ── Lifespan ────────────────────────────────────────────────────────────────
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup: init DB, load models, build state. Shutdown: log."""
@@ -90,9 +87,6 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down Museum Chat API...")
 
 
-# ── App factory ─────────────────────────────────────────────────────────────
-
-
 app = FastAPI(
     lifespan=lifespan,
     title="Museum Chat API",
@@ -117,11 +111,8 @@ with audience-adapted answers, optionally enriched by RAG retrieval from the mus
 
 `children` · `students` · `adults` · `experts` — each adapts language complexity and TTS voice.
     """,
-    version="3.2.0",
+    version="3.3.0",
 )
-
-
-# ── Middleware ───────────────────────────────────────────────────────────────
 
 
 app.add_middleware(
@@ -152,9 +143,6 @@ class LimitUploadSizeMiddleware(BaseHTTPMiddleware):
 app.add_middleware(LimitUploadSizeMiddleware, max_upload_size=6 * 1024 * 1024)
 
 
-# ── Exception handlers ──────────────────────────────────────────────────────
-
-
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     return JSONResponse(
@@ -180,23 +168,13 @@ async def generic_exception_handler(request: Request, exc: Exception):
     )
 
 
-# ── Routers ─────────────────────────────────────────────────────────────────
-
-
 app.include_router(health.router)
 app.include_router(chat.router, prefix="/chat", tags=["Chat"])
 app.include_router(speech.router, prefix="/speech", tags=["Speech"])
 app.include_router(images.router, prefix="/images", tags=["Images"])
 app.include_router(session.router, prefix="/session", tags=["Session"])
 
-
-# ── Static files & Demo UI ──────────────────────────────────────────────────
-
-
 app.mount("/static", StaticFiles(directory="static", html=True), name="static")
-
-
-# ── Entrypoint ──────────────────────────────────────────────────────────────
 
 
 if __name__ == "__main__":
