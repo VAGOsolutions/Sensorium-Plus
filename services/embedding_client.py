@@ -45,18 +45,15 @@ class RunPodEmbeddingClient:
         Returns:
             Embedding vector array
         """
-        # Unify processing as list
         if isinstance(sentences, str):
             sentences = [sentences]
-        
+
         all_embeddings = []
-        
-        # Process in batches
+
         for i in range(0, len(sentences), batch_size):
             batch = sentences[i:i+batch_size]
-            
+
             try:
-                # Call RunPod API
                 with httpx.Client(timeout=120.0) as client:
                     response = client.post(
                         self.embedding_endpoint,
@@ -65,17 +62,16 @@ class RunPodEmbeddingClient:
                             "input": batch
                         }
                     )
-                    
+
                     if response.status_code == 200:
                         data = response.json()
-                        # Extract embedding vectors
                         embeddings = [item["embedding"] for item in data["data"]]
                         all_embeddings.extend(embeddings)
                     else:
                         error_msg = f"RunPod API error: {response.status_code} - {response.text}"
                         logger.error(error_msg)
                         raise RuntimeError(error_msg)
-                        
+
             except httpx.HTTPError as e:
                 error_msg = f"HTTP error calling RunPod embedding API: {e}"
                 logger.error(error_msg)
@@ -84,8 +80,7 @@ class RunPodEmbeddingClient:
                 error_msg = f"Error calling RunPod embedding API: {e}"
                 logger.error(error_msg)
                 raise RuntimeError(error_msg) from e
-        
-        # Convert to numpy array
+
         if convert_to_numpy:
             return np.array(all_embeddings)
         else:

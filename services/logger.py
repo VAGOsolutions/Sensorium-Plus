@@ -25,8 +25,7 @@ class LLMInteractionLogger:
         """
         self.log_dir = Path(log_dir)
         self.log_dir.mkdir(exist_ok=True)
-        
-        # Create daily log file
+
         self.current_date = datetime.now().strftime("%Y-%m-%d")
         self.log_file = self.log_dir / f"llm_interactions_{self.current_date}.jsonl"
         
@@ -70,8 +69,7 @@ class LLMInteractionLogger:
             "response_time_ms": response_time_ms,
             "metadata": metadata or {}
         }
-        
-        # Write to log file 
+
         try:
             pretty_json = json.dumps(log_entry, ensure_ascii=False, indent=2)
             with open(self.log_file, "a", encoding="utf-8") as f:
@@ -82,7 +80,6 @@ class LLMInteractionLogger:
             logger.error(f"Failed to write interaction log: {e}")
 
 
-# Global logger instance
 _interaction_logger = None
 
 

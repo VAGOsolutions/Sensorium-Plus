@@ -32,7 +32,6 @@ class SpeechService:
     TTS uses edge-tts for high-quality Microsoft Edge neural voices.
     """
     
-    # Default TTS voices 
     DEFAULT_VOICES = {
         "children": "de-DE-AmalaNeural",     # Warm female voice, good for children
         "students": "de-DE-KatjaNeural",     # Clear female voice
@@ -61,8 +60,7 @@ class SpeechService:
         """
         self.default_language = default_language
         self.default_tts_voice = default_tts_voice
-        
-        # Initialize Whisper model for STT
+
         logger.info(f"Loading Whisper model: {whisper_model_size} (device={whisper_device}, compute={whisper_compute_type})")
         self.whisper_model = WhisperModel(
             whisper_model_size,
@@ -135,7 +133,6 @@ class SpeechService:
             }
             
         finally:
-            # Clean up temp file
             os.unlink(tmp_path)
     
     # ── TTS ────────────────────────────────────────────────────────────────
@@ -165,17 +162,16 @@ class SpeechService:
                 - voice: Voice name used
                 - text_length: Length of input text
         """
-        # Select voice
         if voice:
             selected_voice = voice
         elif self.default_tts_voice:
             selected_voice = self.default_tts_voice
         else:
             selected_voice = self.DEFAULT_VOICES.get(audience, self.DEFAULT_VOICES["adults"])
-        
+
         logger.info(f"TTS synthesis: voice={selected_voice}, audience={audience}, text_length={len(text)}")
-        
-        # Clean text for TTS: remove <tag>…</tag>, emojis, collapse whitespace
+
+        # Strip <tag>…</tag> markup + emojis before passing to TTS engine.
         clean_text = clean_for_tts(text)
         
         if not clean_text:
@@ -187,15 +183,13 @@ class SpeechService:
                 "text_length": 0,
             }
         
-        # Generate audio using edge-tts
         communicate = edge_tts.Communicate(
             text=clean_text,
             voice=selected_voice,
             rate=rate,
             volume=volume,
         )
-        
-        # Collect audio data into memory
+
         audio_buffer = io.BytesIO()
         async for chunk in communicate.stream():
             if chunk["type"] == "audio":
