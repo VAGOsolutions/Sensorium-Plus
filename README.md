@@ -1,156 +1,107 @@
-# Museum Chat API
+# Sensorium – Museum Chat API
 
-This is a FastAPI-based chat API that provides streaming responses from an OpenAI-compatible LLM API.
+Backend for the **Sensorium museum owl** — a voice-enabled chatbot for museum visitors. Provides text chat, RAG-enhanced knowledge retrieval, voice interaction (STT + TTS), and museum image search.
 
+## Architecture
 
+```
+Unity XR Client ──HTTP──▶ FastAPI Backend (:8888)
+                              ├── STT (faster-whisper, local)
+                              ├── LLM (Qwen3.5-27B-AWQ, external vLLM, 35K ctx)
+                              │    └── tool calling → image search
+                              ├── TTS (edge-tts, Microsoft)
+                              ├── RAG (ChromaDB + RunPod embeddings)
+                              └──proxy──▶ Image Service (:8000)
+                                            ├── CLIP embeddings
+                                            └── Qdrant Cloud
+```
 
-## Setup
+## Endpoints
 
-1. Clone the repository
-2. Create a `.env` file with the following variables:
-   ```
-   LLM_API_URL=your_llm_api_url
-   LLM_API_KEY=your_api_key
-   MODEL_NAME=your_full_llm_name
-   API_KEY=your_secret_key_here
-   ```
-3. Build and run the container:
+| Endpoint | Description |
+|---|---|
+| `GET /health` | Backend readiness (LLM, RAG, Speech, Image Service) |
+| `POST /chat/stream` | Text chat with SSE streaming |
+| `POST /chat/voice` | Voice pipeline: Audio → STT → LLM → TTS → Audio + Text + (optional) Image |
+| `POST /speech/transcribe` | Standalone STT: audio → text |
+| `POST /speech/synthesize` | Standalone TTS: text → base64 MP3 |
+| `POST /images/search` | Museum image search (proxied to image service) |
+| `POST /session/create` | Create visitor session |
+
+Audience profiles: `children` · `students` · `adults` · `experts`
+
+## Quick Start
 
 ```bash
-docker compose up -d
+# 1. Backend dependencies
+uv sync
 
-# Check status
-docker ps
+# 2. Image service (requires Docker)
+cd image_service
+cp env.example .env           # ask Lucas/Yoli for QDRANT_API_KEY
+docker compose up -d          # http://localhost:8000
+cd ..
 
-# View logs
-docker logs chat-api
-```
-## System
-
-```
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   Client App    │    │   FastAPI       │    │   LLM API       │
-│                 │    │   Chat System   │    │   (External)    │
-└─────────────────┘    └─────────────────┘    └─────────────────┘
-         │                       │                       │
-         │ HTTP POST             │ HTTP POST             │
-         │ /chat/stream          │ /v1/chat/completions  │
-         │                       │                       │
-         ▼                       ▼                       ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                    Request Flow                                 │
-│                                                                 │
-│ 1. Client Request                                               │
-│    ├── messages: [user conversation]                            │
-│    ├── audience_profile: "children|students|adults|experts"     │
-│    └── stream: true                                             │
-│                                                                 │
-│ 2. Profile-Based Few-Shot Loading                               │
-│    ├── Load few_shot_{profile}.json                             │
-│    ├── Combine with user messages                               │
-│    └── Add system prompts & examples                            │
-│                                                                 │
-│ 3. LLM API Call                                                 │
-│    ├── Forward enhanced request                                 │
-│    ├── Receive streaming response                               │
-│    └── Real-time relay to client                                │
-│                                                                 │
-│ 4. Tagged Response                                              │
-│    └── <tag>{"category": "X", "tag": "Y"}</tag> Content         │
-└─────────────────────────────────────────────────────────────────┘
+# 3. Start backend
+uv run python app.py          # http://localhost:8888
 ```
 
+- Swagger UI: http://localhost:8888/docs
+- Demo UI: http://localhost:8888/demo
 
+## Project Structure
 
+```
+sensorium/
+├── app.py                 # Entrypoint: lifespan, middleware, routers
+├── routers/               # Endpoint handlers
+│   ├── chat.py            #   /chat/stream, /chat/voice
+│   ├── speech.py          #   /speech/transcribe, /speech/synthesize
+│   ├── images.py          #   /images/search (proxy)
+│   ├── session.py         #   /session/create
+│   └── health.py          #   /health, /, /demo
+├── services/              # Business logic
+│   ├── state.py           #   AppState, RAG/Speech init
+│   ├── models.py          #   Pydantic request models
+│   ├── database.py        #   SQLite session DB
+│   ├── session_service.py #   Session CRUD
+│   ├── speech_service.py  #   Whisper STT + edge-tts TTS
+│   ├── embedding_client.py#   RunPod embedding client
+│   ├── logger.py          #   Structured interaction logging
+│   └── utils.py           #   Shared helpers
+├── prompts/               # Few-shot examples per audience
+├── tests/                 # Endpoint test scripts
+├── static/                # Demo web UI
+├── data/                  # RAG source documents
+├── scripts/               # Document loading tools
+├── image_service/         # CLIP image search microservice
+├── docs/                  # Onboarding & project docs
+├── chroma_db/             # ChromaDB vector store (runtime)
+└── .env                   # Environment config
+```
 
+## Changelog
+
+See [`CHANGELOG.md`](./CHANGELOG.md) for the feature history organised by
+branch (sessions, image service, split STT, tool calling, etc.) including
+the request/response shapes Unity needs to handle.
 
 ## API Usage
 
-### Endpoint
-```
-POST http://your-server:8000/chat/stream
-```
+For detailed endpoint specs (request/response formats, curl examples), see the **Swagger UI** at `/docs`.
 
-### Headers
-```
-Content-Type: application/json
-Accept: text/event-stream
-Authorization: your-api-key
-```
+### Quick Examples
 
-### Request Body
-```json
-{
-  "messages": [
-    {"role": "user", "content": "Wie funktioniert der Roboter?"}
-  ],
-  "stream": true,
-  "audience_profile": "children"
-}
-```
-
-### Example cURL Request
 ```bash
-curl -N -X POST "http://your-server:8000/chat/stream" \
-  -H "Content-Type: application/json" \
-  -H "Accept: text/event-stream" \
-  -H "Authorization: your_secret_key_here" \
-  -d '{
-    "messages": [
-      {"role": "user", "content": "Wie erkennt der Roboter was um sich herum ist?"}
-    ],
-    "stream": true,
-    "audience_profile": "children"
-  }'
+# Health check
+curl http://localhost:8888/health
+
+# Text chat (SSE)
+curl -X POST http://localhost:8888/chat/stream \
+  -H 'Content-Type: application/json' \
+  -d '{"messages": [{"role": "user", "content": "Hallo!"}], "audience": "children"}'
+
+# Voice pipeline (may return images[] if LLM decides to fetch one)
+curl -X POST http://localhost:8888/chat/voice \
+  -F "audio=@recording.wav" -F "audience=adults" -F "rag=false"
 ```
-
-## Few-Shot Learning System
-
-### Structure
-Each audience profile has a dedicated few-shot file containing:
-
-1. **System Message**: Defines AI behavior and language style
-2. **Example Questions**: German questions typical for museum visitors
-3. **Example Responses**: Demonstrates proper tagging and tone
-
-### Example: Children Profile (`few_shot_children.json`)
-```json
-[
-  {
-    "role": "system",
-    "content": "You are a friendly museum guide robot! Use simple and fun language for children..."
-  },
-  {
-    "role": "user", 
-    "content": "Wie weiß der Roboter, was um ihn herum ist?"
-  },
-  {
-    "role": "assistant",
-    "content": "<tag>{\"category\": \"Roboter\", \"tag\": \"Sensoren\"}</tag> Wow! The robot is like having super amazing eyes and ears!..."
-  }
-]
-```
-
-### Tag System
-All responses include contextual tags for content categorization:
-
-**Available Tags:**
-- `[Synchrotron][Modul]` - Accelerator components
-- `[Synchrotron][Kanal]` - Particle beam pathway  
-- `[Synchrotron][Magnet]` - Magnetic systems
-- `[Roboter][Sensoren]` - Robot sensors
-- `[Roboter][Display]` - Robot interface
-- `[Roboter][Gesicht]` - Robot appearance
-
-## Expected Response Examples
-
-### Children Profile Response
-```
-<tag>{"category": "Roboter", "tag": "Sensoren"}</tag> Wow! The robot is like having super amazing eyes and ears! It has many sensors, just like you have eyes to see and ears to hear. These sensors help the robot "see" things around it, knowing where walls are and where people are, so it won't bump into things!
-```
-
-### Experts Profile Response  
-```
-<tag>{"category": "Roboter", "tag": "Sensoren"}</tag> The robot employs multi-sensor fusion SLAM (Simultaneous Localization and Mapping) technology. Primary sensors include: 2D/3D LiDAR for environmental scanning and obstacle detection, RGB-D cameras providing visual odometry, IMU (Inertial Measurement Unit) supplying attitude and acceleration data...
-```
-Test

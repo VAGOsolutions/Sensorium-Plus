@@ -1,0 +1,1077 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sensorium – Sprich mit der Eule</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --surface-hover: #23273a;
+      --border: #2a2e3f;
+      --text: #e4e4e7;
+      --text-muted: #9294a0;
+      --accent: #6c63ff;
+      --accent-glow: rgba(108, 99, 255, .35);
+      --user-bubble: #2a2e3f;
+      --owl-bubble: #1e2a3a;
+      --danger: #ef4444;
+      --success: #22c55e;
+      --warning: #f59e0b;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ── Header ─────────────────────────────── */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: .5px;
+    }
+
+    .logo .owl-icon { font-size: 28px; filter: grayscale(1) brightness(1.5); }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .control-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .control-group label {
+      font-size: 12px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: .5px;
+    }
+
+    select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 13px;
+      cursor: pointer;
+      outline: none;
+    }
+
+    select:focus { border-color: var(--accent); }
+
+    .toggle-wrapper { display: flex; align-items: center; gap: 6px; }
+
+    .toggle {
+      position: relative;
+      width: 40px;
+      height: 22px;
+      cursor: pointer;
+    }
+
+    .toggle input { display: none; }
+
+    .toggle .slider {
+      position: absolute;
+      inset: 0;
+      background: var(--border);
+      border-radius: 11px;
+      transition: background .2s;
+    }
+
+    .toggle .slider::before {
+      content: '';
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      left: 3px;
+      top: 3px;
+      background: var(--text);
+      border-radius: 50%;
+      transition: transform .2s;
+    }
+
+    .toggle input:checked + .slider { background: var(--accent); }
+    .toggle input:checked + .slider::before { transform: translateX(18px); }
+
+    /* ── Status bar ─────────────────────────── */
+    .status-bar {
+      padding: 8px 24px;
+      font-size: 12px;
+      color: var(--text-muted);
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .status-dot.ok { background: var(--success); }
+    .status-dot.error { background: var(--danger); }
+    .status-dot.processing { background: var(--warning); animation: pulse 1s infinite; }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: .4; }
+    }
+
+    /* ── Pipeline steps ─────────────────────── */
+    .pipeline-steps {
+      display: flex;
+      gap: 6px;
+      margin-left: auto;
+      font-size: 11px;
+    }
+
+    .pipeline-step {
+      padding: 2px 8px;
+      border-radius: 4px;
+      background: var(--bg);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+      transition: all .2s;
+    }
+
+    .pipeline-step.active {
+      color: var(--warning);
+      border-color: var(--warning);
+    }
+
+    .pipeline-step.done {
+      color: var(--success);
+      border-color: var(--success);
+    }
+
+    /* ── Chat area ──────────────────────────── */
+    .chat-container {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .chat-container::-webkit-scrollbar { width: 6px; }
+    .chat-container::-webkit-scrollbar-track { background: transparent; }
+    .chat-container::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+    .message {
+      max-width: 75%;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      animation: fadeIn .3s ease;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .message.user { align-self: flex-end; }
+    .message.owl { align-self: flex-start; }
+
+    .message-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: .5px;
+      padding: 0 4px;
+    }
+
+    .message.user .message-label { text-align: right; }
+
+    .message-bubble {
+      padding: 14px 18px;
+      border-radius: 16px;
+      font-size: 15px;
+      line-height: 1.6;
+      word-wrap: break-word;
+      white-space: pre-wrap;
+    }
+
+    .message.user .message-bubble {
+      background: var(--user-bubble);
+      border-bottom-right-radius: 4px;
+    }
+
+    .message.owl .message-bubble {
+      background: var(--owl-bubble);
+      border-bottom-left-radius: 4px;
+      border: 1px solid var(--border);
+    }
+
+    .message-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      padding: 0 4px;
+      display: flex;
+      gap: 12px;
+    }
+
+    .message-actions {
+      display: flex;
+      gap: 8px;
+      padding: 0 4px;
+    }
+
+    .message.user .message-actions { justify-content: flex-end; }
+
+    .btn-icon {
+      background: none;
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      cursor: pointer;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 13px;
+      transition: color .15s, background .15s, border-color .15s;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .btn-icon:hover { color: var(--text); background: var(--surface-hover); border-color: var(--text-muted); }
+
+    /* Exhibit images returned by /chat/voice (tool calling) */
+    .message-images {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .exhibit-image {
+      max-width: 360px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      overflow: hidden;
+    }
+    .exhibit-image img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .exhibit-image-caption {
+      padding: 8px 12px;
+      font-size: 12px;
+      color: var(--text-muted);
+      border-top: 1px solid var(--border);
+    }
+    .exhibit-image-caption strong { color: var(--text); font-weight: 500; }
+
+    .processing-indicator {
+      align-self: flex-start;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--text-muted);
+      font-size: 14px;
+      padding: 12px 0;
+    }
+
+    .dot-flashing { display: flex; gap: 4px; }
+
+    .dot-flashing span {
+      width: 8px;
+      height: 8px;
+      background: var(--accent);
+      border-radius: 50%;
+      animation: dotPulse .8s ease-in-out infinite;
+    }
+
+    .dot-flashing span:nth-child(2) { animation-delay: .15s; }
+    .dot-flashing span:nth-child(3) { animation-delay: .3s; }
+
+    @keyframes dotPulse {
+      0%, 80%, 100% { opacity: .3; transform: scale(.8); }
+      40% { opacity: 1; transform: scale(1); }
+    }
+
+    .empty-state {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      gap: 12px;
+    }
+
+    .empty-state .owl-large { font-size: 64px; filter: grayscale(1) brightness(1.2); }
+
+    .empty-state p {
+      font-size: 16px;
+      max-width: 400px;
+      text-align: center;
+      line-height: 1.5;
+    }
+
+    .empty-state .hint {
+      font-size: 13px;
+      opacity: .7;
+      margin-top: 4px;
+    }
+
+    /* ── Bottom bar ─────────────────────────── */
+    .bottom-bar {
+      padding: 16px 24px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+    }
+
+    .mic-btn {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      border: 2px solid var(--accent);
+      background: transparent;
+      color: var(--accent);
+      font-size: 22px;
+      cursor: pointer;
+      transition: all .2s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .mic-btn:hover { background: var(--accent-glow); }
+
+    .mic-btn.recording {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: white;
+      animation: recordPulse 1.5s ease infinite;
+    }
+
+    .mic-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+    .cancel-rec-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      border: 2px solid var(--danger);
+      background: transparent;
+      color: var(--danger);
+      font-size: 18px;
+      cursor: pointer;
+      transition: all .2s;
+      display: none;          /* hidden by default */
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .cancel-rec-btn:hover { background: rgba(239, 68, 68, .15); }
+    .cancel-rec-btn.visible { display: flex; }
+
+    @keyframes recordPulse {
+      0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, .4); }
+      70% { box-shadow: 0 0 0 16px rgba(239, 68, 68, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
+
+    .recording-timer {
+      font-size: 14px;
+      color: var(--danger);
+      font-variant-numeric: tabular-nums;
+      min-width: 48px;
+      text-align: center;
+    }
+
+    .text-input-wrapper {
+      flex: 1;
+      max-width: 500px;
+      display: flex;
+      gap: 8px;
+    }
+
+    .text-input-wrapper input {
+      flex: 1;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 16px;
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+    }
+
+    .text-input-wrapper input:focus { border-color: var(--accent); }
+
+    .send-btn {
+      background: var(--accent);
+      color: white;
+      border: none;
+      border-radius: 12px;
+      padding: 12px 20px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity .15s;
+    }
+
+    .send-btn:hover { opacity: .85; }
+    .send-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+    .clear-btn {
+      background: none;
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      border-radius: 12px;
+      padding: 12px 16px;
+      font-size: 13px;
+      cursor: pointer;
+      transition: all .15s;
+      flex-shrink: 0;
+    }
+
+    .clear-btn:hover { border-color: var(--text-muted); color: var(--text); }
+
+    .stop-audio-btn {
+      background: var(--danger);
+      color: white;
+      border: none;
+      border-radius: 12px;
+      padding: 12px 20px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity .15s;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      animation: stopPulse 1.5s ease infinite;
+    }
+    .stop-audio-btn:hover { opacity: .85; }
+    .stop-audio-btn.visible { display: flex; }
+
+    @keyframes stopPulse {
+      0%   { box-shadow: 0 0 0 0 rgba(239, 68, 68, .3); }
+      70%  { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Header -->
+  <header>
+    <div class="logo">
+      <span class="owl-icon">&#x1F989;</span>
+      <span>Sensorium</span>
+    </div>
+    <div class="controls">
+      <div class="control-group">
+        <label>Audience</label>
+        <select id="audience">
+          <option value="children">Kinder</option>
+          <option value="students">Sch&uuml;ler</option>
+          <option value="adults" selected>Erwachsene</option>
+          <option value="experts">Experten</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label>RAG</label>
+        <label class="toggle">
+          <input type="checkbox" id="rag">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="control-group">
+        <label>Sprache</label>
+        <select id="language">
+          <option value="de" selected>Deutsch</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+    </div>
+  </header>
+
+  <!-- Status -->
+  <div class="status-bar">
+    <span class="status-dot ok" id="statusDot"></span>
+    <span id="statusText">Bereit</span>
+    <div class="pipeline-steps" id="pipelineSteps" style="display:none;">
+      <span class="pipeline-step" id="stepSTT">STT</span>
+      <span class="pipeline-step" id="stepLLM">LLM</span>
+      <span class="pipeline-step" id="stepTTS">TTS</span>
+    </div>
+  </div>
+
+  <!-- Chat area -->
+  <div class="chat-container" id="chatContainer">
+    <div class="empty-state" id="emptyState">
+      <div class="owl-large">&#x1F989;</div>
+      <p>Dr&uuml;cke das Mikrofon und sprich mit der Eule, oder tippe deine Frage unten ein.</p>
+      <div class="hint">Unterst&uuml;tzt: Deutsch &amp; Englisch | Stimme, Text, oder beides</div>
+    </div>
+  </div>
+
+  <!-- Bottom bar -->
+  <div class="bottom-bar">
+    <button class="stop-audio-btn" id="stopAudioBtn" title="Wiedergabe stoppen">&#9632;&nbsp;Stopp</button>
+    <button class="clear-btn" id="clearBtn" title="Chat l&ouml;schen">L&ouml;schen</button>
+    <div class="text-input-wrapper">
+      <input type="text" id="textInput" placeholder="Oder tippe hier deine Frage...">
+      <button class="send-btn" id="sendBtn">Senden</button>
+    </div>
+    <span class="recording-timer" id="recordingTimer"></span>
+    <button class="mic-btn" id="micBtn" title="Aufnahme starten / stoppen">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+        <line x1="12" y1="19" x2="12" y2="23"/>
+        <line x1="8" y1="23" x2="16" y2="23"/>
+      </svg>
+    </button>
+    <button class="cancel-rec-btn" id="cancelRecBtn" title="Aufnahme abbrechen">&times;</button>
+  </div>
+
+  <script>
+    const API = '';  // Same origin
+    const chatContainer = document.getElementById('chatContainer');
+    const emptyState = document.getElementById('emptyState');
+    const micBtn = document.getElementById('micBtn');
+    const recordingTimer = document.getElementById('recordingTimer');
+    const textInput = document.getElementById('textInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const stopAudioBtn = document.getElementById('stopAudioBtn');
+    const cancelRecBtn = document.getElementById('cancelRecBtn');
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    const pipelineSteps = document.getElementById('pipelineSteps');
+    const stepSTT = document.getElementById('stepSTT');
+    const stepLLM = document.getElementById('stepLLM');
+    const stepTTS = document.getElementById('stepTTS');
+
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let isRecording = false;
+    let recordingCancelled = false;
+    let timerInterval = null;
+    let recordingStart = 0;
+    let conversationMessages = [];
+
+    // ── Status helpers ──────────────────────────
+    function setStatus(state, text) {
+      statusDot.className = 'status-dot ' + state;
+      statusText.textContent = text;
+    }
+
+    function setPipelineStep(step) {
+      pipelineSteps.style.display = step ? 'flex' : 'none';
+      [stepSTT, stepLLM, stepTTS].forEach(el => el.className = 'pipeline-step');
+      if (step === 'stt') { stepSTT.classList.add('active'); }
+      else if (step === 'llm') { stepSTT.classList.add('done'); stepLLM.classList.add('active'); }
+      else if (step === 'tts') { stepSTT.classList.add('done'); stepLLM.classList.add('done'); stepTTS.classList.add('active'); }
+      else if (step === 'done') { [stepSTT, stepLLM, stepTTS].forEach(el => el.classList.add('done')); }
+    }
+
+    // ── Chat UI helpers ─────────────────────────
+    function hideEmptyState() {
+      if (emptyState) emptyState.style.display = 'none';
+    }
+
+    function addMessage(role, text, audioBase64, meta, images) {
+      hideEmptyState();
+      const msg = document.createElement('div');
+      msg.className = `message ${role}`;
+
+      const label = document.createElement('div');
+      label.className = 'message-label';
+      label.textContent = role === 'user' ? 'Du' : 'Eule';
+
+      const bubble = document.createElement('div');
+      bubble.className = 'message-bubble';
+      bubble.textContent = text;
+
+      msg.appendChild(label);
+      msg.appendChild(bubble);
+
+      if (role === 'owl' && Array.isArray(images) && images.length > 0) {
+        const imagesEl = document.createElement('div');
+        imagesEl.className = 'message-images';
+        for (const img of images) {
+          if (!img.image_base64) continue;
+          const card = document.createElement('div');
+          card.className = 'exhibit-image';
+          const imgEl = document.createElement('img');
+          imgEl.src = `data:image/jpeg;base64,${img.image_base64}`;
+          imgEl.alt = img.filename || 'exhibit image';
+          card.appendChild(imgEl);
+          if (img.description || img.filename) {
+            const cap = document.createElement('div');
+            cap.className = 'exhibit-image-caption';
+            const desc = img.description ? `: ${img.description}` : '';
+            cap.innerHTML = `<strong>${img.filename || 'Exhibit'}</strong>${desc}`;
+            card.appendChild(cap);
+          }
+          imagesEl.appendChild(card);
+        }
+        msg.appendChild(imagesEl);
+      }
+
+      if (meta) {
+        const metaEl = document.createElement('div');
+        metaEl.className = 'message-meta';
+        metaEl.innerHTML = meta;
+        msg.appendChild(metaEl);
+      }
+
+      if (role === 'owl' && audioBase64) {
+        const actions = document.createElement('div');
+        actions.className = 'message-actions';
+        const playBtn = document.createElement('button');
+        playBtn.className = 'btn-icon';
+        playBtn.innerHTML = '&#9654;&nbsp;Abspielen';
+        playBtn.title = 'Antwort abspielen';
+        playBtn.onclick = () => playAudio(audioBase64);
+        actions.appendChild(playBtn);
+        msg.appendChild(actions);
+      }
+
+      chatContainer.appendChild(msg);
+      chatContainer.scrollTop = chatContainer.scrollHeight;
+      return { bubble, msg };
+    }
+
+    function addProcessingIndicator(text) {
+      hideEmptyState();
+      const ind = document.createElement('div');
+      ind.className = 'processing-indicator';
+      ind.id = 'processingIndicator';
+      ind.innerHTML = `
+        <div class="dot-flashing"><span></span><span></span><span></span></div>
+        <span>${text || 'Die Eule denkt nach...'}</span>
+      `;
+      chatContainer.appendChild(ind);
+      chatContainer.scrollTop = chatContainer.scrollHeight;
+    }
+
+    function removeProcessingIndicator() {
+      const ind = document.getElementById('processingIndicator');
+      if (ind) ind.remove();
+    }
+
+    // ── Audio playback ──────────────────────────
+    let currentAudio = null;
+
+    function showStopBtn(show) {
+      stopAudioBtn.classList.toggle('visible', show);
+    }
+
+    function playAudio(base64) {
+      stopAudio();
+
+      const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+      const blob = new Blob([bytes], { type: 'audio/mpeg' });
+      const url = URL.createObjectURL(blob);
+      currentAudio = new Audio(url);
+      showStopBtn(true);
+      currentAudio.onended = () => {
+        URL.revokeObjectURL(url);
+        currentAudio = null;
+        showStopBtn(false);
+      };
+      currentAudio.play().catch(err => {
+        console.warn('Autoplay blocked:', err.message);
+        showStopBtn(false);
+      });
+    }
+
+    function stopAudio() {
+      if (currentAudio) {
+        currentAudio.pause();
+        currentAudio.currentTime = 0;
+        currentAudio = null;
+      }
+      showStopBtn(false);
+    }
+
+    stopAudioBtn.addEventListener('click', stopAudio);
+
+    // ── Voice pipeline (mic -> STT -> LLM -> TTS) ─
+    async function sendAudio(blob) {
+      const audience = document.getElementById('audience').value;
+      const rag = document.getElementById('rag').checked;
+      const language = document.getElementById('language').value;
+
+      const formData = new FormData();
+      formData.append('audio', blob, 'recording.webm');
+      formData.append('audience', audience);
+      formData.append('rag', rag);
+      formData.append('language', language);
+
+      if (conversationMessages.length > 0) {
+        formData.append('conversation_history', JSON.stringify(conversationMessages));
+      }
+
+      setStatus('processing', 'Verarbeite Sprache...');
+      setPipelineStep('stt');
+      addProcessingIndicator('Sprache wird erkannt (STT)...');
+      setInputsDisabled(true);
+
+      try {
+        const res = await fetch(`${API}/chat/voice`, { method: 'POST', body: formData });
+        removeProcessingIndicator();
+
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || `Server Error ${res.status}`);
+        }
+
+        const data = await res.json();
+
+        const langLabel = data.user_language === 'de' ? 'Deutsch' : data.user_language === 'en' ? 'English' : data.user_language;
+        addMessage('user', data.user_text, null, `<span>STT: ${langLabel}</span>`);
+        conversationMessages.push({ role: 'user', content: data.user_text });
+
+        const imgCount = Array.isArray(data.images) ? data.images.length : 0;
+        const imgMeta = imgCount > 0 ? ` &middot; <span>${imgCount} Bild${imgCount > 1 ? 'er' : ''}</span>` : '';
+        const voiceMeta = `<span>Stimme: ${data.tts_voice || '—'}</span>${imgMeta}`;
+        addMessage('owl', data.response_text, data.audio_base64, voiceMeta, data.images);
+        conversationMessages.push({ role: 'assistant', content: data.response_text });
+
+        setPipelineStep('done');
+        if (data.audio_base64) {
+          playAudio(data.audio_base64);
+        }
+
+        setStatus('ok', 'Bereit');
+        setTimeout(() => setPipelineStep(null), 2000);
+      } catch (e) {
+        removeProcessingIndicator();
+        setPipelineStep(null);
+        setStatus('error', `Fehler: ${e.message}`);
+        console.error('Voice pipeline error:', e);
+      } finally {
+        setInputsDisabled(false);
+      }
+    }
+
+    // ── Text chat (streaming + TTS) ────────────────
+    async function sendText(text) {
+      if (!text.trim()) return;
+
+      const audience = document.getElementById('audience').value;
+      const rag = document.getElementById('rag').checked;
+
+      addMessage('user', text);
+      conversationMessages.push({ role: 'user', content: text });
+
+      setStatus('processing', 'Die Eule denkt nach...');
+      setPipelineStep('llm');
+      addProcessingIndicator('LLM generiert Antwort...');
+      setInputsDisabled(true);
+
+      try {
+        const chatRes = await fetch(`${API}/chat/stream`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            messages: conversationMessages.map(m => ({
+              role: m.role === 'assistant' ? 'assistant' : 'user',
+              content: m.content
+            })),
+            stream: true,
+            audience,
+            rag,
+          }),
+        });
+
+        if (!chatRes.ok) throw new Error(`Chat error ${chatRes.status}`);
+
+        const reader = chatRes.body.getReader();
+        const decoder = new TextDecoder();
+        let fullResponse = '';
+
+        removeProcessingIndicator();
+
+        hideEmptyState();
+        const msg = document.createElement('div');
+        msg.className = 'message owl';
+        const label = document.createElement('div');
+        label.className = 'message-label';
+        label.textContent = 'Eule';
+        const bubble = document.createElement('div');
+        bubble.className = 'message-bubble';
+        msg.appendChild(label);
+        msg.appendChild(bubble);
+        // Image cards rendered BEFORE the bubble so the visitor sees the image first.
+        const imagesEl = document.createElement('div');
+        imagesEl.className = 'message-images';
+        imagesEl.style.display = 'none';
+        msg.insertBefore(imagesEl, bubble);
+        chatContainer.appendChild(msg);
+
+        // Image events are ~270KB base64 and can span multiple reader.read() chunks —
+        // buffer until we have complete newline-terminated lines before parsing.
+        let buffer = '';
+
+        const processSseLine = (line) => {
+          if (!line.startsWith('data: ')) return;
+          const payload = line.slice(6);
+          if (payload === '[DONE]') return;
+          let data;
+          try { data = JSON.parse(payload); } catch (_) { return; }
+          if (data.content) {
+            fullResponse += data.content;
+            bubble.textContent = fullResponse;
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+          }
+          if (data.image && data.image.image_base64) {
+            const img = data.image;
+            const card = document.createElement('div');
+            card.className = 'exhibit-image';
+            const imgEl = document.createElement('img');
+            imgEl.src = `data:image/jpeg;base64,${img.image_base64}`;
+            imgEl.alt = img.filename || 'exhibit image';
+            card.appendChild(imgEl);
+            if (img.description || img.filename) {
+              const cap = document.createElement('div');
+              cap.className = 'exhibit-image-caption';
+              const desc = img.description ? `: ${img.description}` : '';
+              cap.innerHTML = `<strong>${img.filename || 'Exhibit'}</strong>${desc}`;
+              card.appendChild(cap);
+            }
+            imagesEl.appendChild(card);
+            imagesEl.style.display = '';
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+          }
+          if (data.error) throw new Error(data.error);
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          // Process every complete line; keep any trailing incomplete line in buffer
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          for (const line of lines) processSseLine(line);
+        }
+        if (buffer) processSseLine(buffer);
+
+        conversationMessages.push({ role: 'assistant', content: fullResponse });
+
+        if (fullResponse.trim()) {
+          setPipelineStep('tts');
+          setStatus('processing', 'Generiere Sprache...');
+
+          try {
+            const ttsRes = await fetch(`${API}/speech/synthesize`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: fullResponse, audience }),
+            });
+
+            if (ttsRes.ok) {
+              const ttsData = await ttsRes.json();
+              if (ttsData.audio_base64) {
+                const meta = document.createElement('div');
+                meta.className = 'message-meta';
+                meta.innerHTML = `<span>Stimme: ${ttsData.voice || '—'}</span>`;
+                msg.appendChild(meta);
+
+                const actions = document.createElement('div');
+                actions.className = 'message-actions';
+                const playBtn = document.createElement('button');
+                playBtn.className = 'btn-icon';
+                playBtn.innerHTML = '&#9654;&nbsp;Abspielen';
+                playBtn.onclick = () => playAudio(ttsData.audio_base64);
+                actions.appendChild(playBtn);
+                msg.appendChild(actions);
+
+                playAudio(ttsData.audio_base64);
+              }
+            }
+          } catch (ttsErr) {
+            console.warn('TTS failed (non-critical):', ttsErr);
+          }
+        }
+
+        setPipelineStep('done');
+        setStatus('ok', 'Bereit');
+        setTimeout(() => setPipelineStep(null), 2000);
+      } catch (e) {
+        removeProcessingIndicator();
+        setPipelineStep(null);
+        setStatus('error', `Fehler: ${e.message}`);
+        console.error('Text chat error:', e);
+      } finally {
+        setInputsDisabled(false);
+      }
+    }
+
+    // ── Recording logic ─────────────────────────
+    async function startRecording() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus' });
+        audioChunks = [];
+        recordingCancelled = false;
+
+        mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
+
+        mediaRecorder.onstop = () => {
+          stream.getTracks().forEach(t => t.stop());
+          cancelRecBtn.classList.remove('visible');
+          if (recordingCancelled) {
+            // User cancelled — discard audio, reset status
+            setStatus('ok', 'Aufnahme abgebrochen');
+            return;
+          }
+          const blob = new Blob(audioChunks, { type: 'audio/webm' });
+          if (blob.size > 0) sendAudio(blob);
+        };
+
+        mediaRecorder.start();
+        isRecording = true;
+        micBtn.classList.add('recording');
+        cancelRecBtn.classList.add('visible');
+        recordingStart = Date.now();
+        updateTimer();
+        timerInterval = setInterval(updateTimer, 100);
+        setStatus('processing', 'Aufnahme l\u00e4uft...');
+      } catch (e) {
+        setStatus('error', 'Mikrofon nicht verf\u00fcgbar');
+        console.error('Mic error:', e);
+      }
+    }
+
+    function stopRecording() {
+      if (mediaRecorder && isRecording) {
+        mediaRecorder.stop();
+        isRecording = false;
+        micBtn.classList.remove('recording');
+        cancelRecBtn.classList.remove('visible');
+        clearInterval(timerInterval);
+        recordingTimer.textContent = '';
+      }
+    }
+
+    function cancelRecording() {
+      if (mediaRecorder && isRecording) {
+        recordingCancelled = true;
+        mediaRecorder.stop();
+        isRecording = false;
+        micBtn.classList.remove('recording');
+        clearInterval(timerInterval);
+        recordingTimer.textContent = '';
+      }
+    }
+
+    function updateTimer() {
+      const elapsed = (Date.now() - recordingStart) / 1000;
+      recordingTimer.textContent = elapsed.toFixed(1) + 's';
+    }
+
+    function setInputsDisabled(disabled) {
+      micBtn.disabled = disabled;
+      sendBtn.disabled = disabled;
+      textInput.disabled = disabled;
+    }
+
+    // ── Event listeners ─────────────────────────
+    micBtn.addEventListener('click', () => {
+      if (isRecording) stopRecording();
+      else startRecording();
+    });
+
+    cancelRecBtn.addEventListener('click', cancelRecording);
+
+    sendBtn.addEventListener('click', () => {
+      const text = textInput.value.trim();
+      if (text) {
+        sendText(text);
+        textInput.value = '';
+      }
+    });
+
+    textInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendBtn.click();
+      }
+    });
+
+    clearBtn.addEventListener('click', () => {
+      conversationMessages = [];
+      chatContainer.innerHTML = '';
+      const es = document.createElement('div');
+      es.className = 'empty-state';
+      es.id = 'emptyState';
+      es.innerHTML = `
+        <div class="owl-large">&#x1F989;</div>
+        <p>Dr\u00fccke das Mikrofon und sprich mit der Eule, oder tippe deine Frage unten ein.</p>
+        <div class="hint">Unterst\u00fctzt: Deutsch &amp; Englisch | Stimme, Text, oder beides</div>
+      `;
+      chatContainer.appendChild(es);
+      setStatus('ok', 'Bereit');
+      setPipelineStep(null);
+    });
+
+    // ── Health check on load ────────────────────
+    (async () => {
+      try {
+        const res = await fetch(`${API}/health`);
+        const data = await res.json();
+        if (data.status === 'healthy') {
+          const parts = [`v${data.version}`];
+          if (data.speech?.stt_enabled) parts.push('STT');
+          if (data.speech?.tts_enabled) parts.push('TTS');
+          if (data.rag?.enabled) parts.push('RAG');
+          setStatus('ok', `Verbunden \u2013 ${parts.join(' | ')}`);
+        } else {
+          setStatus('error', 'Server nicht bereit');
+        }
+      } catch {
+        setStatus('error', 'Server nicht erreichbar');
+      }
+    })();
+  </script>
+</body>
+</html>

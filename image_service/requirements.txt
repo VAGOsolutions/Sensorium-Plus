@@ -1,0 +1,10 @@
+haystack-ai
+qdrant-haystack
+fastapi
+uvicorn
+python-multipart
+pillow
+sentence-transformers
+python-dotenv
+cachetools
+rapidfuzz

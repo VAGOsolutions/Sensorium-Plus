@@ -1,5 +1,5 @@
-# Environment variables
-.env
+# IDE
+.cursor/
 
 # Python
 __pycache__/
@@ -22,22 +22,80 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
+MANIFEST
 
-# Virtual Environment
-venv/
+# Virtual environments
+.venv
 env/
+venv/
 ENV/
+env.bak/
+venv.bak/
 
 # IDE
-.idea/
 .vscode/
+.idea/
 *.swp
 *.swo
+*~
+.claude/
 
 # OS
 .DS_Store
-Thumbs.db 
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
 
-# Certs
-/certs
-miniconda.sh
+# Certificates 
+certs/
+*.crt
+*.key
+*.pem
+
+# Logs
+*.log
+*.jsonl
+logs/
+
+# Database files
+# *.db
+# *.sqlite
+# *.sqlite3
+
+# ChromaDB data
+# chroma_db/
+# chroma_data/
+
+# documents
+data/
+Sensorium+ ZIM Antrag.pdf
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# UV specific
+.uv/
+uv.lock
+
+# Docker
+.dockerignore
+
+# Test output
+test_output/
+
+# External repos
+Sensorium-/
+
+# Image service binary assets
+image_service/images/
+
+# Runtime databases
+sensorium.db
+
+# Build artifacts
+*.egg-info/
