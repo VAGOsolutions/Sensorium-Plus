@@ -7,7 +7,8 @@ Backend for the **Sensorium museum owl** — a voice-enabled chatbot for museum 
 ```
 Unity XR Client ──HTTP──▶ FastAPI Backend (:8888)
                               ├── STT (faster-whisper, local)
-                              ├── LLM (Qwen3-4B-AWQ, RunPod)
+                              ├── LLM (Qwen3.5-27B-AWQ, external vLLM, 35K ctx)
+                              │    └── tool calling → image search
                               ├── TTS (edge-tts, Microsoft)
                               ├── RAG (ChromaDB + RunPod embeddings)
                               └──proxy──▶ Image Service (:8000)
@@ -21,7 +22,7 @@ Unity XR Client ──HTTP──▶ FastAPI Backend (:8888)
 |---|---|
 | `GET /health` | Backend readiness (LLM, RAG, Speech, Image Service) |
 | `POST /chat/stream` | Text chat with SSE streaming |
-| `POST /chat/voice` | Voice pipeline: Audio → STT → LLM → TTS → Audio + Text |
+| `POST /chat/voice` | Voice pipeline: Audio → STT → LLM → TTS → Audio + Text + (optional) Image |
 | `POST /speech/transcribe` | Standalone STT: audio → text |
 | `POST /speech/synthesize` | Standalone TTS: text → base64 MP3 |
 | `POST /images/search` | Museum image search (proxied to image service) |
@@ -79,6 +80,12 @@ sensorium/
 └── .env                   # Environment config
 ```
 
+## Changelog
+
+See [`CHANGELOG.md`](./CHANGELOG.md) for the feature history organised by
+branch (sessions, image service, split STT, tool calling, etc.) including
+the request/response shapes Unity needs to handle.
+
 ## API Usage
 
 For detailed endpoint specs (request/response formats, curl examples), see the **Swagger UI** at `/docs`.
@@ -94,12 +101,7 @@ curl -X POST http://localhost:8888/chat/stream \
   -H 'Content-Type: application/json' \
   -d '{"messages": [{"role": "user", "content": "Hallo!"}], "audience": "children"}'
 
-# Voice pipeline
+# Voice pipeline (may return images[] if LLM decides to fetch one)
 curl -X POST http://localhost:8888/chat/voice \
-  -F "audio=@recording.wav" -F "audience=children" -F "rag=false"
-
-# Image search
-curl -X POST http://localhost:8888/images/search \
-  -H 'Content-Type: application/json' \
-  -d '{"query": "Roboter Rhino", "top_k": 3}'
+  -F "audio=@recording.wav" -F "audience=adults" -F "rag=false"
 ```
