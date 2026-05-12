@@ -131,10 +131,6 @@ JavaScript demo client in `static/index.html` shows a correct pattern.
 
 ## 5. Endpoint examples (request + response)
 
-All examples assume the backend runs at `http://<host>:8888`. Long
-base64 strings are abbreviated as `...` — in real responses they are
-hundreds of KB.
-
 ### 5.1 `GET /health`
 
 Use at start-up to confirm every subsystem is reachable.
@@ -223,7 +219,7 @@ curl -X POST http://<host>:8888/session/create \
 
 ---
 
-### 5.3 `POST /chat/voice`  (main entry point)
+### 5.3 `POST /chat/voice` 
 
 **Request** — `multipart/form-data`
 
@@ -416,21 +412,6 @@ Optional fields:
 | `400`  | `{"detail": "Text cannot be empty"}` | `text` is empty or whitespace |
 | `500`  | `{"detail": "Synthesis failed: ..."}` | edge-tts request failed |
 | `503`  | `{"detail": "Speech service not available"}` | TTS not initialized |
-
----
-
-### 5.7 Standard error shape
-
-All errors return JSON with a `detail` field (FastAPI default) **except**
-for `/chat/stream` mid-stream errors, which are SSE events of the form
-`data: {"error": "...", "error_type": "..."}`.
-
-```json
-{ "detail": "human-readable error message" }
-```
-
-Always inspect the HTTP status code first; non-2xx means the body is an
-error JSON.
 
 ---
 
