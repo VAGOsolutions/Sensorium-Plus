@@ -16,9 +16,10 @@ from haystack_integrations.components.retrievers.qdrant import QdrantEmbeddingRe
 
 def build_document_store() -> QdrantDocumentStore:
     return QdrantDocumentStore(
-        url="https://2cc4679a-ac81-4e79-bef8-0db94b84a037.eu-central-1-0.aws.cloud.qdrant.io",
+        url=os.environ["QDRANT_URL"],
+        # url="http://host.docker.internal:6333",
         index="clip",
-        api_key=Secret.from_env_var("QDRANT_API_KEY"),
+        # api_key=Secret.from_env_var("QDRANT_API_KEY"), not needed for local instance of qdrant
         embedding_dim=512,
     )
 
