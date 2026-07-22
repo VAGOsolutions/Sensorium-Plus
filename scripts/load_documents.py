@@ -25,8 +25,8 @@ logger = logging.getLogger(__name__)
 
 # Import dependencies
 try:
-    import chromadb
-    from chromadb.config import Settings
+    from qdrant_client import QdrantClient
+    from qdrant_client.models import Distance, VectorParams, PointStruct
     sys.path.insert(0, str(Path(__file__).parent.parent))
     from services.embedding_client import RunPodEmbeddingClient
     # Local imports
@@ -44,8 +44,8 @@ class DocumentLoader:
     def __init__(
         self,
         data_dir: str = None,
-        db_path: str = None,
-        collection_name: str = "museum_knowledge",
+        qdrant_url: str = None,
+        collection_name: str = "museum_text",
         embedding_endpoint: str = "<embedding-endpoint>",
         chunk_size: int = 500,
         chunk_overlap: int = 50
@@ -53,28 +53,19 @@ class DocumentLoader:
         # Default paths relative to project root
         if data_dir is None:
             data_dir = str(Path(__file__).parent.parent / "data")
-        if db_path is None:
-            db_path = str(Path(__file__).parent.parent / "chroma_db")
+        if qdrant_url is None:
+            qdrant_url = os.getenv("QDRANT_URL", "http://localhost:6333")
         self.data_dir = Path(data_dir)
-        self.db_path = db_path
+        self.qdrant_url = qdrant_url
         self.collection_name = collection_name
         self.chunk_size = chunk_size
         self.chunk_overlap = chunk_overlap
-        
+
         # Initialize vector database
-        logger.info(f"Initializing ChromaDB at {db_path}")
-        self.vector_store = chromadb.PersistentClient(
-            path=db_path,
-            settings=Settings(anonymized_telemetry=False)
-        )
-        
-        # Get collection
-        self.collection = self.vector_store.get_or_create_collection(
-            name=collection_name,
-            metadata={"description": "RHINO robot and Synchrotron museum documents"}
-        )
-        
-        # Initialize embedding model 
+        logger.info(f"Connecting to Qdrant at {qdrant_url}")
+        self.vector_store = QdrantClient(url=qdrant_url)
+
+        # Initialize embedding model
         logger.info(f"Using RunPod embedding endpoint: {embedding_endpoint}")
         self.embedding_model = RunPodEmbeddingClient(endpoint_url=embedding_endpoint)
         logger.info("✓ Initialization complete")
@@ -157,37 +148,40 @@ class DocumentLoader:
         return all_embeddings
     
     def store_in_database(self, documents: List[Dict], embeddings: List):
-        """Store in vector database"""
+        """Store in vector database (recreate collection + upsert)."""
         logger.info("Storing in database...")
-        
-        # Clear existing data 
-        try:
+
+        vector_size = len(embeddings[0])
+
+        # Recreate collection with cosine distance (clears existing data).
+        if self.vector_store.collection_exists(self.collection_name):
             self.vector_store.delete_collection(self.collection_name)
-            self.collection = self.vector_store.create_collection(
-                name=self.collection_name,
-                metadata={"description": "RHINO robot and Synchrotron museum documents"}
-            )
-            logger.info("  ✓ Cleared existing collection")
-        except:
-            pass
-        
-        # Batch add
-        texts = [doc["text"] for doc in documents]
-        metadatas = [doc["metadata"] for doc in documents]
-        ids = [f"doc_{i}" for i in range(len(documents))]
-        
-        self.collection.add(
-            embeddings=[emb.tolist() for emb in embeddings],
-            documents=texts,
-            metadatas=metadatas,
-            ids=ids
+        self.vector_store.create_collection(
+            collection_name=self.collection_name,
+            vectors_config=VectorParams(size=vector_size, distance=Distance.COSINE),
         )
-        
+        logger.info(f"  ✓ Recreated collection '{self.collection_name}' (dim={vector_size}, cosine)")
+
+        # Build points: payload holds the raw text under `content` plus metadata.
+        points = []
+        for i, (doc, emb) in enumerate(zip(documents, embeddings)):
+            payload = {"content": doc["text"], **doc["metadata"]}
+            vector = emb.tolist() if hasattr(emb, "tolist") else list(emb)
+            points.append(PointStruct(id=i, vector=vector, payload=payload))
+
+        # Upsert in batches to avoid oversized requests.
+        batch_size = 256
+        for i in range(0, len(points), batch_size):
+            self.vector_store.upsert(
+                collection_name=self.collection_name,
+                points=points[i:i + batch_size],
+            )
+
         logger.info(f"✓ Stored {len(documents)} documents in database")
-    
+
     def verify_database(self):
         """Verify database content"""
-        count = self.collection.count()
+        count = self.vector_store.count(self.collection_name).count
         logger.info(f"Total documents in database: {count}")
     
     def run(self):
