@@ -1,4 +1,4 @@
-haystack-ai
+haystack-ai>=2.15,<3
 qdrant-haystack
 fastapi
 uvicorn
