@@ -148,6 +148,10 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
         )
 
     user_assistant_messages = []
+    # Prepend session history so multi-turn conversations keep context.
+    for hist in history_messages:
+        if hist.get("role") in ("user", "assistant") and hist.get("content"):
+            user_assistant_messages.append({"role": hist["role"], "content": hist["content"]})
     for msg in request.messages:
         if msg.role == "system":
             system_parts.append(msg.content)
