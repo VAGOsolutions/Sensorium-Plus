@@ -13,7 +13,7 @@ Unity XR Client ──HTTP──▶ FastAPI Backend (:8888)
                               ├── RAG (ChromaDB + RunPod embeddings)
                               └──proxy──▶ Image Service (:8000)
                                             ├── CLIP embeddings
-                                            └── Qdrant Cloud
+                                            └── Qdrant (local, Docker :6333)
 ```
 
 ## Endpoints
@@ -38,8 +38,8 @@ uv sync
 
 # 2. Image service (requires Docker)
 cd image_service
-cp env.example .env           # ask Lucas/Yoli for QDRANT_API_KEY
-docker compose up -d          # http://localhost:8000
+cp env.example .env           # ask Lucas/Yoli for HF_TOKEN
+docker compose up -d          # app :8000 + local Qdrant :6333
 cd ..
 
 # 3. Start backend
