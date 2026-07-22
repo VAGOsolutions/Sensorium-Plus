@@ -66,8 +66,8 @@ logs/
 # *.sqlite3
 
 # ChromaDB data
-# chroma_db/
-# chroma_data/
+chroma_db/
+chroma_data/
 
 # documents
 data/

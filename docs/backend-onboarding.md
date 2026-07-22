@@ -37,8 +37,8 @@ Backend stack: **RunPod LLM** (streaming chat completions) · **ChromaDB** + Run
 │                                                 │
 │  Internal services:                             │
 │  ┌──────────────┐  ┌────────────────────────┐   │
-│  │ SpeechService│  │ RAG (ChromaDB + embed) │   │
-│  │ - Whisper STT│  │ - museum_knowledge     │   │
+│  │ SpeechService│  │ RAG (Qdrant + embed)   │   │
+│  │ - Whisper STT│  │ - museum_text          │   │
 │  │ - edge-tts   │  │ - RunPod embeddings    │   │
 │  └──────────────┘  └────────────────────────┘   │
 │  ┌─────────────────────────────────────────┐    │

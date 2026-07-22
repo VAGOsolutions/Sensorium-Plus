@@ -166,7 +166,7 @@ curl http://<host>:8888/health
     "enabled": true,
     "vector_store": true,
     "embedding_model": true,
-    "collection": { "name": "museum_knowledge", "count": 123 }
+    "collection": { "name": "museum_text", "count": 123 }
   },
   "speech": {
     "stt_enabled": true,

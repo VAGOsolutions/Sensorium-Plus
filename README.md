@@ -10,10 +10,11 @@ Unity XR Client ──HTTP──▶ FastAPI Backend (:8888)
                               ├── LLM (Qwen3.5-27B-AWQ, external vLLM, 35K ctx)
                               │    └── tool calling → image search
                               ├── TTS (edge-tts, Microsoft)
-                              ├── RAG (ChromaDB + RunPod embeddings)
+                              ├── RAG (Qdrant `museum_text` + RunPod embeddings)
                               └──proxy──▶ Image Service (:8000)
-                                            ├── CLIP embeddings
-                                            └── Qdrant (local, Docker :6333)
+                                            └── CLIP embeddings → Qdrant `clip`
+
+                    Shared Qdrant (Docker :6333) ◀── both `museum_text` & `clip`
 ```
 
 ## Endpoints
@@ -36,13 +37,20 @@ Audience profiles: `children` · `students` · `adults` · `experts`
 # 1. Backend dependencies
 uv sync
 
-# 2. Image service (requires Docker)
+# 2. Shared Qdrant vector database (requires Docker)
+docker network create sensorium_net   # once
+docker compose up -d                   # shared Qdrant :6333
+
+# 3. Image service (requires Docker) — joins the shared Qdrant
 cd image_service
 cp env.example .env           # ask Lucas/Yoli for HF_TOKEN
-docker compose up -d          # app :8000 + local Qdrant :6333
+docker compose up -d          # app :8000, uses shared Qdrant
 cd ..
 
-# 3. Start backend
+# 4. Configure backend env
+cp env.example .env           # then fill in LLM / embedding endpoints
+
+# 5. Start backend
 uv run python app.py          # http://localhost:8888
 ```
 
@@ -76,7 +84,7 @@ sensorium/
 ├── scripts/               # Document loading tools
 ├── image_service/         # CLIP image search microservice
 ├── docs/                  # Onboarding & project docs
-├── chroma_db/             # ChromaDB vector store (runtime)
+├── docker-compose.yml     # Shared Qdrant vector database
 └── .env                   # Environment config
 ```
 
