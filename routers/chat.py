@@ -122,7 +122,7 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
                     embedding_model=app_state.embedding_model,
                     audience_profile=request.audience,
                     n_results=app_state.rag_n_results,
-                    distance_threshold=app_state.rag_distance_threshold,
+                    score_threshold=app_state.rag_score_threshold,
                 )
 
                 if retrieved_docs:

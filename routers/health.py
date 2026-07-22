@@ -35,10 +35,11 @@ async def health(request: Request):
 
     if state.vector_store is not None:
         try:
-            collection = state.vector_store.get_collection("museum_knowledge")
+            collection_name = "museum_text"
+            count = state.vector_store.count(collection_name).count
             rag_info["collection"] = {
-                "name": collection.name,
-                "count": collection.count(),
+                "name": collection_name,
+                "count": count,
             }
         except Exception as e:
             logger.warning(f"Could not get collection info: {e}")

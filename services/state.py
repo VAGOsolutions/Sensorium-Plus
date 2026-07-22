@@ -6,8 +6,7 @@ import logging
 from typing import List, Dict, Any, Optional
 
 from pydantic import BaseModel, ConfigDict
-import chromadb
-from chromadb.config import Settings
+from qdrant_client import QdrantClient
 
 from services.embedding_client import RunPodEmbeddingClient
 from services.speech_service import SpeechService
@@ -27,7 +26,7 @@ class AppState(BaseModel):
     llm_top_p: float = 0.9
     llm_max_tokens: int = 512
     rag_n_results: int = 3
-    rag_distance_threshold: float = 25.0
+    rag_score_threshold: float = 0.4
     few_shot_cache: Dict[str, List[Dict]] = {}
     speech_service: Any = None
     session_service: Any = None
@@ -37,16 +36,16 @@ class AppState(BaseModel):
 def initialize_rag_system() -> tuple:
     """Initialize RAG system components and return them."""
     try:
-        chroma_db_path = os.getenv("CHROMA_DB_PATH", "./chroma_db")
-        vector_store = chromadb.PersistentClient(
-            path=chroma_db_path,
-            settings=Settings(anonymized_telemetry=False),
-        )
+        qdrant_url = os.getenv("QDRANT_URL", "http://localhost:6333")
+        vector_store = QdrantClient(url=qdrant_url)
 
         embedding_endpoint = os.getenv("EMBEDDING_API_URL")
         embedding_model = RunPodEmbeddingClient(endpoint_url=embedding_endpoint)
 
-        logger.info(f"RAG system initialized with RunPod embedding endpoint: {embedding_endpoint}")
+        logger.info(
+            f"RAG system initialized with Qdrant at {qdrant_url} "
+            f"and RunPod embedding endpoint: {embedding_endpoint}"
+        )
         return vector_store, embedding_model
 
     except Exception as e:
@@ -123,41 +122,41 @@ def search_documents(
     embedding_model: Any,
     audience_profile: str = "adults",
     n_results: int = 3,
-    distance_threshold: float = 25.0,
+    score_threshold: float = 0.4,
 ) -> List[Dict]:
-    """Search for relevant documents using RAG."""
+    """Search for relevant documents using RAG (Qdrant cosine similarity).
+
+    Returns dicts of {content, metadata, score} where higher score == closer.
+    Only points with score >= score_threshold are returned.
+    """
     if not vector_store or not embedding_model:
         return []
 
     try:
-        collection = vector_store.get_or_create_collection(
-            name="museum_knowledge",
-            metadata={"description": "Museum knowledge base for RAG system"},
-        )
-
         query_embedding = embedding_model.encode([query])
-        results = collection.query(
-            query_embeddings=query_embedding.tolist(),
-            n_results=n_results,
+        # encode returns a 2-D array/list ([[...]]); Qdrant wants a flat vector.
+        query_vector = list(query_embedding[0])
+
+        response = vector_store.query_points(
+            collection_name="museum_text",
+            query=query_vector,
+            limit=n_results,
+            with_payload=True,
         )
+        points = response.points
 
-        logger.info(f"Search results: {len(results['documents'][0])} documents found")
-        logger.info(f"Distances: {results['distances'][0]}")
-
-        if not results["documents"][0]:
-            return []
+        logger.info(f"Search results: {len(points)} documents found")
+        logger.info(f"Scores: {[p.score for p in points]}")
 
         formatted_results = []
-        for doc, metadata, distance in zip(
-            results["documents"][0],
-            results["metadatas"][0],
-            results["distances"][0],
-        ):
-            if distance < distance_threshold:
+        for point in points:
+            if point.score >= score_threshold:
+                payload = dict(point.payload or {})
+                content = payload.pop("content", "")
                 formatted_results.append({
-                    "content": doc,
-                    "metadata": metadata,
-                    "distance": distance,
+                    "content": content,
+                    "metadata": payload,
+                    "score": point.score,
                 })
 
         return formatted_results

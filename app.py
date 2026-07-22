@@ -51,7 +51,7 @@ async def lifespan(app: FastAPI):
     llm_top_p = float(os.getenv("LLM_TOP_P", "0.9"))
     llm_max_tokens = int(os.getenv("LLM_MAX_TOKENS", "512"))
     rag_n_results = int(os.getenv("RAG_N_RESULTS", "3"))
-    rag_distance_threshold = float(os.getenv("RAG_DISTANCE_THRESHOLD", "25.0"))
+    rag_score_threshold = float(os.getenv("RAG_SCORE_THRESHOLD", "0.4"))
     logger.info(f"LLM API URL: {llm_api_url}")
     logger.info(f"Model Name: {model_name}")
     
@@ -75,7 +75,7 @@ async def lifespan(app: FastAPI):
         llm_top_p=llm_top_p,
         llm_max_tokens=llm_max_tokens,
         rag_n_results=rag_n_results,
-        rag_distance_threshold=rag_distance_threshold,
+        rag_score_threshold=rag_score_threshold,
         few_shot_cache=few_shot_cache,
         speech_service=speech_svc,
         session_service=session_service,
