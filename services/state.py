@@ -61,7 +61,45 @@ def initialize_speech_service() -> Optional[SpeechService]:
         whisper_compute = os.getenv("WHISPER_COMPUTE_TYPE", "auto")
         default_voice = os.getenv("TTS_DEFAULT_VOICE", "")
         default_language = os.getenv("STT_DEFAULT_LANGUAGE", "de")
-        logger.info(f"Speech config: whisper={whisper_model}, device={whisper_device}, lang={default_language}")
+
+        # Backend selection: "local" (default) or "remote" (OpenAI-compatible endpoint).
+        stt_backend = os.getenv("STT_BACKEND", "local").lower()
+        tts_backend = os.getenv("TTS_BACKEND", "local").lower()
+
+        stt_client = None
+        tts_client = None
+
+        if stt_backend == "remote":
+            stt_url = os.getenv("STT_API_URL")
+            if not stt_url:
+                logger.warning("STT_BACKEND=remote but STT_API_URL unset — falling back to local")
+                stt_backend = "local"
+            else:
+                from services.remote_speech_client import RemoteSTTClient
+                stt_client = RemoteSTTClient(
+                    endpoint_url=stt_url,
+                    api_key=os.getenv("STT_API_KEY") or os.getenv("SPEECH_API_KEY"),
+                    model=os.getenv("STT_MODEL", "Systran/faster-whisper-large-v3"),
+                )
+
+        if tts_backend == "remote":
+            tts_url = os.getenv("TTS_API_URL")
+            if not tts_url:
+                logger.warning("TTS_BACKEND=remote but TTS_API_URL unset — falling back to local")
+                tts_backend = "local"
+            else:
+                from services.remote_speech_client import RemoteTTSClient
+                tts_client = RemoteTTSClient(
+                    endpoint_url=tts_url,
+                    api_key=os.getenv("TTS_API_KEY") or os.getenv("SPEECH_API_KEY"),
+                    model=os.getenv("TTS_MODEL", "qwen3-tts"),
+                    audio_format=os.getenv("TTS_AUDIO_FORMAT", "mp3"),
+                )
+
+        logger.info(
+            f"Speech config: stt_backend={stt_backend}, tts_backend={tts_backend}, "
+            f"whisper={whisper_model}, lang={default_language}"
+        )
 
         service = SpeechService(
             whisper_model_size=whisper_model,
@@ -69,9 +107,13 @@ def initialize_speech_service() -> Optional[SpeechService]:
             whisper_compute_type=whisper_compute,
             default_tts_voice=default_voice or None,
             default_language=default_language,
+            stt_backend=stt_backend,
+            tts_backend=tts_backend,
+            stt_client=stt_client,
+            tts_client=tts_client,
         )
 
-        logger.info(f"Speech service initialized (whisper={whisper_model}, lang={default_language})")
+        logger.info(f"Speech service initialized (stt={stt_backend}, tts={tts_backend}, lang={default_language})")
         return service
 
     except Exception as e:
