@@ -65,6 +65,12 @@ logs/
 # *.sqlite
 # *.sqlite3
 
+# Local secrets / config (keep templates: env.example, .env.example)
+.env
+.env.local
+!env.example
+!.env.example
+
 # ChromaDB data
 chroma_db/
 chroma_data/
