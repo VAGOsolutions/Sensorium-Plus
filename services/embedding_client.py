@@ -2,6 +2,7 @@
 RunPod Embedding Client
 Generate text embeddings with Qwen 3 0.6B model hosted on RunPod
 """
+import os
 import httpx
 import numpy as np
 from typing import List, Union
@@ -15,13 +16,16 @@ class RunPodEmbeddingClient:
     Client for generating embeddings with RunPod endpoint
     """
     
-    def __init__(self, endpoint_url: str = "<embedding-endpoint>"):
+    def __init__(self, endpoint_url: str = None):
         """
         Initialize RunPod embedding client
-        
+
         Args:
-            endpoint_url: RunPod endpoint URL
+            endpoint_url: Embedding endpoint URL. Defaults to $EMBEDDING_API_URL.
         """
+        endpoint_url = endpoint_url or os.getenv("EMBEDDING_API_URL")
+        if not endpoint_url:
+            raise ValueError("endpoint_url or EMBEDDING_API_URL must be set")
         self.endpoint_url = endpoint_url.rstrip('/')
         self.embedding_endpoint = f"{self.endpoint_url}/v1/embeddings"
         logger.info(f"Initialized RunPod Embedding Client: {self.endpoint_url}")

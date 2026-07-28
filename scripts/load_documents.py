@@ -46,7 +46,7 @@ class DocumentLoader:
         data_dir: str = None,
         qdrant_url: str = None,
         collection_name: str = "museum_text",
-        embedding_endpoint: str = "<embedding-endpoint>",
+        embedding_endpoint: str = None,
         chunk_size: int = 500,
         chunk_overlap: int = 50
     ):
@@ -55,6 +55,8 @@ class DocumentLoader:
             data_dir = str(Path(__file__).parent.parent / "data")
         if qdrant_url is None:
             qdrant_url = os.getenv("QDRANT_URL", "http://localhost:6333")
+        if embedding_endpoint is None:
+            embedding_endpoint = os.getenv("EMBEDDING_API_URL")
         self.data_dir = Path(data_dir)
         self.qdrant_url = qdrant_url
         self.collection_name = collection_name
