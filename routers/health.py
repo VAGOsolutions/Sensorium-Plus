@@ -1,7 +1,11 @@
 """Health, root, and demo endpoints."""
 
+import asyncio
 import logging
-from typing import Dict, Any
+import os
+import time
+from typing import Dict, Any, Optional
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from fastapi import APIRouter, Request
@@ -11,6 +15,198 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 VERSION = "3.3.0"
+
+# Per-probe timeout for /health/models. Short so one dead endpoint can't stall
+# the whole dashboard; all probes run concurrently.
+PROBE_TIMEOUT = 6.0
+
+
+def _redact(url: Optional[str]) -> Optional[str]:
+    """Strip any credentials and query from a URL for safe display."""
+    if not url:
+        return url
+    try:
+        parts = urlsplit(url)
+        netloc = parts.hostname or ""
+        if parts.port:
+            netloc = f"{netloc}:{parts.port}"
+        return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+    except Exception:
+        return url
+
+
+def _result(name: str, provider: str, location: str, endpoint: Optional[str],
+            status: str, latency_ms: Optional[float], detail: str = "") -> dict:
+    """One model's health.
+
+    provider: who serves it (vllm / runpod / edge-tts / faster-whisper / image-service)
+    location: where it runs (local / remote / cloud)
+    """
+    return {
+        "name": name,
+        "provider": provider,
+        "location": location,
+        "endpoint": _redact(endpoint),
+        "status": status,  # "up" | "down" | "unknown"
+        "latency_ms": round(latency_ms, 1) if latency_ms is not None else None,
+        "detail": detail,
+    }
+
+
+async def _probe_llm(state) -> dict:
+    url = state.llm_api_url
+    if not url:
+        return _result("llm", "vllm", "remote", None, "unknown", None, "LLM_API_URL not set")
+    start = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as client:
+            r = await client.get(f"{url.rstrip('/')}/v1/models")
+        ms = (time.perf_counter() - start) * 1000
+        if r.status_code == 200:
+            return _result("llm", "vllm", "remote", url, "up", ms, f"model={state.model_name}")
+        return _result("llm", "vllm", "remote", url, "down", ms, f"HTTP {r.status_code}")
+    except Exception as e:
+        ms = (time.perf_counter() - start) * 1000
+        return _result("llm", "vllm", "remote", url, "down", ms, type(e).__name__)
+
+
+async def _probe_embedding(state) -> dict:
+    url = os.getenv("EMBEDDING_API_URL")
+    model = os.getenv("EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B")
+    if not url:
+        return _result("embedding", "runpod", "remote", None, "unknown", None, "EMBEDDING_API_URL not set")
+    start = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as client:
+            r = await client.post(
+                f"{url.rstrip('/')}/v1/embeddings",
+                json={"model": model, "input": ["ping"]},
+            )
+        ms = (time.perf_counter() - start) * 1000
+        if r.status_code == 200:
+            return _result("embedding", "runpod", "remote", url, "up", ms, f"model={model}")
+        return _result("embedding", "runpod", "remote", url, "down", ms, f"HTTP {r.status_code}")
+    except Exception as e:
+        ms = (time.perf_counter() - start) * 1000
+        return _result("embedding", "runpod", "remote", url, "down", ms, type(e).__name__)
+
+
+async def _probe_stt(state) -> dict:
+    svc = state.speech_service
+    if svc is None:
+        return _result("stt", "unknown", "unknown", None, "down", None, "speech service not initialized")
+    backend = getattr(svc, "stt_backend", "local")
+    if backend == "remote":
+        client = getattr(svc, "stt_client", None)
+        url = getattr(client, "base_url", None)
+        start = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as c:
+                # OpenAI-compatible servers expose /v1/models; treat any non-5xx as reachable.
+                r = await c.get(f"{url}/v1/models", headers=client._headers())
+            ms = (time.perf_counter() - start) * 1000
+            status = "up" if r.status_code < 500 and r.status_code != 404 else "down"
+            return _result("stt", "openai-compatible", "remote", url, status, ms, f"HTTP {r.status_code}")
+        except Exception as e:
+            ms = (time.perf_counter() - start) * 1000
+            return _result("stt", "openai-compatible", "remote", url, "down", ms, type(e).__name__)
+    # local faster-whisper: healthy iff the model object is loaded in-process
+    loaded = getattr(svc, "whisper_model", None) is not None
+    return _result("stt", "faster-whisper", "local", None, "up" if loaded else "down", None,
+                   "faster-whisper loaded" if loaded else "whisper model not loaded")
+
+
+async def _probe_tts(state) -> dict:
+    svc = state.speech_service
+    if svc is None:
+        return _result("tts", "unknown", "unknown", None, "down", None, "speech service not initialized")
+    backend = getattr(svc, "tts_backend", "local")
+    if backend == "remote":
+        client = getattr(svc, "tts_client", None)
+        url = getattr(client, "base_url", None)
+        start = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as c:
+                r = await c.get(f"{url}/v1/models", headers=client._headers())
+            ms = (time.perf_counter() - start) * 1000
+            status = "up" if r.status_code < 500 and r.status_code != 404 else "down"
+            return _result("tts", "openai-compatible", "remote", url, status, ms, f"HTTP {r.status_code}")
+        except Exception as e:
+            ms = (time.perf_counter() - start) * 1000
+            return _result("tts", "openai-compatible", "remote", url, "down", ms, type(e).__name__)
+    # local edge-tts is a Microsoft cloud service, not an in-process model.
+    return _result("tts", "edge-tts", "cloud", None, "up", None, "edge-tts (Microsoft cloud)")
+
+
+async def _probe_runpod_stt(state) -> Optional[dict]:
+    """Independent monitor for the RunPod STT pod (regardless of active backend)."""
+    url = os.getenv("RUNPOD_STT_URL")
+    if not url:
+        return None
+    key = os.getenv("RUNPOD_SPEECH_API_KEY")
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    base = url.rstrip("/")
+    start = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as client:
+            # OpenAI-compatible transcription servers expose /v1/models; a live pod
+            # answers it, a stopped pod 404s on every path (proxy up, backend down).
+            r = await client.get(f"{base}/v1/models", headers=headers)
+        ms = (time.perf_counter() - start) * 1000
+        status = "up" if (r.status_code < 500 and r.status_code != 404) else "down"
+        return _result("runpod-stt", "runpod", "remote", url, status, ms, f"HTTP {r.status_code}")
+    except Exception as e:
+        ms = (time.perf_counter() - start) * 1000
+        return _result("runpod-stt", "runpod", "remote", url, "down", ms, type(e).__name__)
+
+
+async def _probe_runpod_tts(state) -> Optional[dict]:
+    """Independent monitor for the RunPod TTS pod; also reports available voices."""
+    url = os.getenv("RUNPOD_TTS_URL")
+    if not url:
+        return None
+    key = os.getenv("RUNPOD_SPEECH_API_KEY")
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    base = url.rstrip("/")
+    start = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as client:
+            # This TTS server exposes GET /v1/audio/speech/voices — ideal liveness probe.
+            r = await client.get(f"{base}/v1/audio/speech/voices", headers=headers)
+        ms = (time.perf_counter() - start) * 1000
+        if r.status_code == 200:
+            detail = "reachable"
+            try:
+                payload = r.json()
+                voices = payload.get("voices", payload) if isinstance(payload, dict) else payload
+                if isinstance(voices, list):
+                    detail = f"{len(voices)} voices"
+            except Exception:
+                pass
+            return _result("runpod-tts", "runpod", "remote", url, "up", ms, detail)
+        status = "up" if (r.status_code < 500 and r.status_code != 404) else "down"
+        return _result("runpod-tts", "runpod", "remote", url, status, ms, f"HTTP {r.status_code}")
+    except Exception as e:
+        ms = (time.perf_counter() - start) * 1000
+        return _result("runpod-tts", "runpod", "remote", url, "down", ms, type(e).__name__)
+
+
+async def _probe_clip(state) -> dict:
+    url = state.image_service_url
+    if not url:
+        return _result("clip", "image-service", "local", None, "unknown", None, "IMAGE_SERVICE_URL not set")
+    start = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as client:
+            r = await client.get(f"{url.rstrip('/')}/stats")
+        ms = (time.perf_counter() - start) * 1000
+        if r.status_code == 200:
+            indexed = r.json().get("indexed_images")
+            return _result("clip", "image-service", "local", url, "up", ms, f"indexed_images={indexed}")
+        return _result("clip", "image-service", "local", url, "down", ms, f"HTTP {r.status_code}")
+    except Exception as e:
+        ms = (time.perf_counter() - start) * 1000
+        return _result("clip", "image-service", "local", url, "down", ms, type(e).__name__)
 
 
 @router.get("/")
@@ -89,6 +285,45 @@ async def health(request: Request):
         "speech": speech_info,
         "image_service": image_info,
         "audience_profiles": ["children", "students", "adults", "experts"],
+    }
+
+
+@router.get("/health/models")
+async def health_models(request: Request):
+    """Live model-service health: actually probes each model endpoint.
+
+    Unlike /health (which reports whether clients are configured), this pings
+    the real endpoints concurrently and reports up/down + latency for each of
+    LLM, embedding, STT, TTS, and CLIP. Use it to see immediately which model
+    is down. Credentials are never included in the response.
+    """
+    state = request.app.state.shared
+
+    probes = await asyncio.gather(
+        _probe_llm(state),
+        _probe_embedding(state),
+        _probe_stt(state),
+        _probe_tts(state),
+        _probe_clip(state),
+        _probe_runpod_stt(state),
+        _probe_runpod_tts(state),
+        return_exceptions=True,
+    )
+
+    models = []
+    for p in probes:
+        if p is None:
+            continue  # optional monitor not configured (no URL set)
+        if isinstance(p, Exception):
+            models.append(_result("unknown", "unknown", "unknown", None, "down", None, type(p).__name__))
+        else:
+            models.append(p)
+
+    up = sum(1 for m in models if m["status"] == "up")
+    down = sum(1 for m in models if m["status"] == "down")
+    return {
+        "summary": {"total": len(models), "up": up, "down": down},
+        "models": models,
     }
 
 

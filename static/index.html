@@ -492,9 +492,223 @@
       70%  { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); }
       100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
     }
+
+    /* ── Tabs ───────────────────────────────── */
+    .tab-bar {
+      display: flex;
+      gap: 4px;
+      padding: 0 24px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    .tab-btn {
+      background: none;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--text-muted);
+      padding: 12px 18px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: color .15s, border-color .15s;
+    }
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+    .tab-panel { flex: 1; display: none; flex-direction: column; overflow: hidden; }
+    .tab-panel.active { display: flex; }
+
+    /* Tab 1 keeps the original flex column layout */
+    #tabConversation.active { display: flex; }
+
+    /* ── Service panel (Tab 2) ──────────────── */
+    .panel-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      max-width: 1100px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    .panel-scroll::-webkit-scrollbar { width: 6px; }
+    .panel-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+    .panel-section-title {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: .5px;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+
+    /* Model health dashboard */
+    .model-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 12px;
+    }
+    .model-tile {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .model-tile .model-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 15px;
+    }
+    .model-tile .model-name { text-transform: uppercase; letter-spacing: .5px; }
+    .model-tile .model-line { font-size: 12px; color: var(--text-muted); word-break: break-all; }
+    .model-tile .model-badge {
+      display: inline-block;
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: .5px;
+    }
+    .big-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+    .big-dot.up { background: var(--success); box-shadow: 0 0 8px rgba(34,197,94,.5); }
+    .big-dot.down { background: var(--danger); box-shadow: 0 0 8px rgba(239,68,68,.5); }
+    .big-dot.unknown { background: var(--text-muted); }
+
+    .dash-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .dash-summary { font-size: 13px; color: var(--text-muted); }
+    .dash-summary b.up { color: var(--success); }
+    .dash-summary b.down { color: var(--danger); }
+
+    /* Endpoint cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .card-title { font-size: 15px; font-weight: 600; }
+    .method-tag {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 4px;
+      letter-spacing: .5px;
+    }
+    .method-tag.get { background: rgba(34,197,94,.15); color: var(--success); }
+    .method-tag.post { background: rgba(108,99,255,.2); color: var(--accent); }
+    .path-code {
+      font-family: 'SF Mono', Consolas, monospace;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .card-desc { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+    .card-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .card-row label { font-size: 12px; color: var(--text-muted); min-width: 70px; }
+    .card input[type=text], .card input[type=number], .card textarea, .card select {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      flex: 1;
+      min-width: 120px;
+      font-family: inherit;
+    }
+    .card textarea { resize: vertical; min-height: 54px; }
+    .card input:focus, .card textarea:focus, .card select:focus { border-color: var(--accent); }
+    .run-btn {
+      background: var(--accent);
+      color: white;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity .15s;
+    }
+    .run-btn:hover { opacity: .85; }
+    .run-btn:disabled { opacity: .4; cursor: not-allowed; }
+    .run-btn.secondary { background: var(--surface-hover); color: var(--text); border: 1px solid var(--border); }
+
+    .resp-meta { font-size: 11px; color: var(--text-muted); display: flex; gap: 12px; align-items: center; }
+    .resp-status { font-weight: 700; }
+    .resp-status.ok { color: var(--success); }
+    .resp-status.err { color: var(--danger); }
+    .resp-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-family: 'SF Mono', Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.5;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 260px;
+      overflow-y: auto;
+      display: none;
+    }
+    .resp-box.visible { display: block; }
+    .resp-box::-webkit-scrollbar { width: 6px; }
+    .resp-box::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+    .chain-note {
+      font-size: 11px;
+      color: var(--accent);
+      background: rgba(108,99,255,.1);
+      border: 1px solid rgba(108,99,255,.3);
+      border-radius: 6px;
+      padding: 6px 10px;
+    }
+    .card-images { display: flex; flex-wrap: wrap; gap: 10px; }
+    .card-images .exhibit-image { max-width: 220px; }
+    .card audio { width: 100%; margin-top: 4px; }
   </style>
 </head>
 <body>
+
+  <!-- file:// warning banner (shown only when opened as a local file) -->
+  <div id="fileWarning" style="display:none;background:#7f1d1d;color:#fff;padding:10px 24px;font-size:13px;text-align:center;">
+    ⚠ This page is open as a local <code>file://</code> and cannot reach the backend.
+    Open it via <b>http://localhost:8888/demo</b> instead.
+  </div>
+
+  <!-- Tab bar -->
+  <div class="tab-bar">
+    <button class="tab-btn active" id="tabBtnConversation">&#x1F4AC;&nbsp;Conversation Demo</button>
+    <button class="tab-btn" id="tabBtnServices">&#x1F6E0;&nbsp;Backend Services</button>
+  </div>
+
+  <!-- ══════════ TAB 1: Conversation Demo ══════════ -->
+  <div class="tab-panel active" id="tabConversation">
 
   <!-- Header -->
   <header>
@@ -568,6 +782,158 @@
     </button>
     <button class="cancel-rec-btn" id="cancelRecBtn" title="Aufnahme abbrechen">&times;</button>
   </div>
+
+  </div><!-- /tabConversation -->
+
+  <!-- ══════════ TAB 2: Backend Services ══════════ -->
+  <div class="tab-panel" id="tabServices">
+    <div class="panel-scroll">
+
+      <!-- Model health dashboard -->
+      <div class="dash-header">
+        <span class="panel-section-title">Model Health</span>
+        <span class="dash-summary" id="dashSummary">not checked yet</span>
+        <button class="run-btn secondary" id="refreshModelsBtn" style="margin-left:auto;">&#x21bb;&nbsp;Refresh</button>
+        <label style="font-size:12px;color:var(--text-muted);display:flex;gap:6px;align-items:center;">
+          <input type="checkbox" id="autoPoll"> auto every 15s
+        </label>
+      </div>
+      <div class="model-grid" id="modelGrid">
+        <div class="model-line" style="color:var(--text-muted);">Click Refresh to probe all model endpoints…</div>
+      </div>
+
+      <div style="height:1px;background:var(--border);margin:4px 0;"></div>
+      <span class="panel-section-title">Endpoints &mdash; XR integration flow: STT &rarr; Chat &rarr; TTS</span>
+
+      <!-- Card: STT transcribe -->
+      <div class="card">
+        <div class="card-header">
+          <span class="method-tag post">POST</span>
+          <span class="card-title">&#x2460; Speech-to-Text</span>
+          <span class="path-code">/speech/transcribe</span>
+        </div>
+        <div class="card-desc">Upload or record audio &rarr; transcript. XR step 1. Result feeds into the Chat card below.</div>
+        <div class="card-row">
+          <label>Audio</label>
+          <input type="file" id="sttFile" accept="audio/*" style="flex:1;">
+          <button class="run-btn secondary" id="sttRecBtn">&#x1F3A4; Record</button>
+        </div>
+        <div class="card-row">
+          <label>Language</label>
+          <select id="sttLang"><option value="">auto</option><option value="de">de</option><option value="en">en</option></select>
+          <button class="run-btn" id="sttRunBtn">Transcribe</button>
+        </div>
+        <div class="resp-meta" id="sttMeta"></div>
+        <pre class="resp-box" id="sttResp"></pre>
+      </div>
+
+      <!-- Card: Chat stream -->
+      <div class="card">
+        <div class="card-header">
+          <span class="method-tag post">POST</span>
+          <span class="card-title">&#x2461; Chat (streaming)</span>
+          <span class="path-code">/chat/stream</span>
+        </div>
+        <div class="card-desc">Send a user message &rarr; streamed LLM answer (SSE). XR step 2. Answer feeds into the TTS card below.</div>
+        <div class="card-row">
+          <label>Message</label>
+          <textarea id="chatMsg" placeholder="e.g. Was ist das für ein Roboter?"></textarea>
+        </div>
+        <div class="card-row">
+          <label>Audience</label>
+          <select id="chatAudience"><option>children</option><option>students</option><option selected>adults</option><option>experts</option></select>
+          <label style="min-width:auto;">RAG</label>
+          <input type="checkbox" id="chatRag" style="flex:0;min-width:auto;">
+          <button class="run-btn" id="chatRunBtn">Send</button>
+        </div>
+        <div class="resp-meta" id="chatMeta"></div>
+        <pre class="resp-box" id="chatResp"></pre>
+        <div class="card-images" id="chatImages"></div>
+      </div>
+
+      <!-- Card: TTS synthesize -->
+      <div class="card">
+        <div class="card-header">
+          <span class="method-tag post">POST</span>
+          <span class="card-title">&#x2462; Text-to-Speech</span>
+          <span class="path-code">/speech/synthesize</span>
+        </div>
+        <div class="card-desc">Text &rarr; audio. XR step 3. Auto-filled from the Chat answer above.</div>
+        <div class="card-row">
+          <label>Text</label>
+          <textarea id="ttsText" placeholder="Text to synthesize…"></textarea>
+        </div>
+        <div class="card-row">
+          <label>Audience</label>
+          <select id="ttsAudience"><option>children</option><option>students</option><option selected>adults</option><option>experts</option></select>
+          <label>Voice</label>
+          <input type="text" id="ttsVoice" placeholder="(optional override)">
+          <button class="run-btn" id="ttsRunBtn">Synthesize</button>
+        </div>
+        <div class="resp-meta" id="ttsMeta"></div>
+        <audio id="ttsAudio" controls style="display:none;"></audio>
+        <pre class="resp-box" id="ttsResp"></pre>
+      </div>
+
+      <div style="height:1px;background:var(--border);margin:4px 0;"></div>
+      <span class="panel-section-title">Other services</span>
+
+      <!-- Card: Image search -->
+      <div class="card">
+        <div class="card-header">
+          <span class="method-tag post">POST</span>
+          <span class="card-title">Exhibit Image Search</span>
+          <span class="path-code">/images/search</span>
+        </div>
+        <div class="card-desc">Text query &rarr; matching exhibit images (CLIP). Needs image_service running + embedding for text encoding.</div>
+        <div class="card-row">
+          <label>Query</label>
+          <input type="text" id="imgQuery" placeholder="e.g. Roboter Rhino">
+          <label>top_k</label>
+          <input type="number" id="imgTopK" value="3" min="1" max="20" style="max-width:80px;">
+          <button class="run-btn" id="imgRunBtn">Search</button>
+        </div>
+        <div class="resp-meta" id="imgMeta"></div>
+        <div class="card-images" id="imgResults"></div>
+        <pre class="resp-box" id="imgResp"></pre>
+      </div>
+
+      <!-- Card: Session create -->
+      <div class="card">
+        <div class="card-header">
+          <span class="method-tag post">POST</span>
+          <span class="card-title">Create Session</span>
+          <span class="path-code">/session/create</span>
+        </div>
+        <div class="card-desc">Register a server-side session (persists conversation history server-side).</div>
+        <div class="card-row">
+          <label>session_id</label>
+          <input type="text" id="sessId" placeholder="e.g. demo-123">
+          <label>Audience</label>
+          <select id="sessAudience"><option>children</option><option>students</option><option selected>adults</option><option>experts</option></select>
+          <button class="run-btn" id="sessRunBtn">Create</button>
+        </div>
+        <div class="resp-meta" id="sessMeta"></div>
+        <pre class="resp-box" id="sessResp"></pre>
+      </div>
+
+      <!-- Card: raw /health -->
+      <div class="card">
+        <div class="card-header">
+          <span class="method-tag get">GET</span>
+          <span class="card-title">Raw Health</span>
+          <span class="path-code">/health</span>
+        </div>
+        <div class="card-desc">Full subsystem readiness report (configuration-level).</div>
+        <div class="card-row">
+          <button class="run-btn" id="healthRunBtn">Fetch /health</button>
+        </div>
+        <div class="resp-meta" id="healthMeta"></div>
+        <pre class="resp-box" id="healthResp"></pre>
+      </div>
+
+    </div><!-- /panel-scroll -->
+  </div><!-- /tabServices -->
 
   <script>
     const API = '';  // Same origin
@@ -1072,6 +1438,335 @@
         setStatus('error', 'Server nicht erreichbar');
       }
     })();
+
+    /* ══════════════════════════════════════════════
+       TAB 2: Backend Services panel
+       ══════════════════════════════════════════════ */
+
+    // ── Tab switching ──────────────────────────
+    const tabBtnConv = document.getElementById('tabBtnConversation');
+    const tabBtnSvc = document.getElementById('tabBtnServices');
+    const tabConv = document.getElementById('tabConversation');
+    const tabSvc = document.getElementById('tabServices');
+    let modelsProbedOnce = false;
+
+    // Warn immediately if opened as a local file (fetch to backend will fail).
+    if (location.protocol === 'file:') {
+      document.getElementById('fileWarning').style.display = 'block';
+    }
+
+    function switchTab(which) {
+      const conv = which === 'conversation';
+      tabBtnConv.classList.toggle('active', conv);
+      tabBtnSvc.classList.toggle('active', !conv);
+      tabConv.classList.toggle('active', conv);
+      tabSvc.classList.toggle('active', !conv);
+      if (!conv && !modelsProbedOnce) { modelsProbedOnce = true; refreshModels(); }
+    }
+    tabBtnConv.addEventListener('click', () => switchTab('conversation'));
+    tabBtnSvc.addEventListener('click', () => switchTab('services'));
+
+    // ── Small helpers for cards ─────────────────
+    function showResp(boxId, metaId, status, ok, body, extraMeta) {
+      const box = document.getElementById(boxId);
+      const meta = document.getElementById(metaId);
+      box.textContent = typeof body === 'string' ? body : JSON.stringify(body, null, 2);
+      box.classList.add('visible');
+      if (meta) {
+        const cls = ok ? 'ok' : 'err';
+        meta.innerHTML = `<span class="resp-status ${cls}">${status}</span>` + (extraMeta || '');
+      }
+    }
+    function nowMs() { return performance.now(); }
+
+    // ── Model health dashboard ──────────────────
+    const modelGrid = document.getElementById('modelGrid');
+    const dashSummary = document.getElementById('dashSummary');
+    const refreshModelsBtn = document.getElementById('refreshModelsBtn');
+    const autoPoll = document.getElementById('autoPoll');
+    let pollTimer = null;
+
+    async function refreshModels() {
+      refreshModelsBtn.disabled = true;
+      dashSummary.textContent = 'probing…';
+      try {
+        const res = await fetch(`${API}/health/models`);
+        const data = await res.json();
+        renderModels(data);
+      } catch (e) {
+        const hint = location.protocol === 'file:'
+          ? ' — open this page via <b>http://localhost:8888/demo</b>, not as a local file'
+          : ' — is the backend running on this origin?';
+        dashSummary.innerHTML = `<span style="color:var(--danger)">probe failed: ${e.message}${hint}</span>`;
+      } finally {
+        refreshModelsBtn.disabled = false;
+      }
+    }
+
+    function renderModels(data) {
+      const { summary, models } = data;
+      dashSummary.innerHTML =
+        `<b class="up">${summary.up} up</b> &middot; <b class="down">${summary.down} down</b> / ${summary.total} models`;
+      modelGrid.innerHTML = '';
+      for (const m of models) {
+        const tile = document.createElement('div');
+        tile.className = 'model-tile';
+        const lat = m.latency_ms != null ? `${m.latency_ms} ms` : '—';
+        const ep = m.endpoint ? `<div class="model-line">${m.endpoint}</div>` : '';
+        // provider = who serves it; location = where it runs (local/remote/cloud)
+        const provider = m.provider || m.backend || '';
+        const location = m.location || '';
+        tile.innerHTML = `
+          <div class="model-head">
+            <span class="big-dot ${m.status}"></span>
+            <span class="model-name">${m.name}</span>
+            ${location ? `<span class="model-badge">${location}</span>` : ''}
+          </div>
+          <div class="model-line">${m.status.toUpperCase()} &middot; ${lat}${provider ? ' &middot; ' + provider : ''}</div>
+          ${ep}
+          <div class="model-line">${m.detail || ''}</div>
+        `;
+        modelGrid.appendChild(tile);
+      }
+    }
+
+    refreshModelsBtn.addEventListener('click', refreshModels);
+    autoPoll.addEventListener('change', () => {
+      if (autoPoll.checked) { refreshModels(); pollTimer = setInterval(refreshModels, 15000); }
+      else { clearInterval(pollTimer); pollTimer = null; }
+    });
+
+    // ── Card: STT transcribe ────────────────────
+    const sttFile = document.getElementById('sttFile');
+    const sttRecBtn = document.getElementById('sttRecBtn');
+    const sttRunBtn = document.getElementById('sttRunBtn');
+    let sttRecorder = null, sttChunks = [], sttRecording = false, sttRecordedBlob = null;
+
+    sttRecBtn.addEventListener('click', async () => {
+      if (sttRecording) {
+        sttRecorder.stop();
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        sttRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus' });
+        sttChunks = [];
+        sttRecorder.ondataavailable = e => { if (e.data.size > 0) sttChunks.push(e.data); };
+        sttRecorder.onstop = () => {
+          stream.getTracks().forEach(t => t.stop());
+          sttRecordedBlob = new Blob(sttChunks, { type: 'audio/webm' });
+          sttRecording = false;
+          sttRecBtn.textContent = '🎤 Record';
+          sttRecBtn.classList.remove('recording');
+          document.getElementById('sttMeta').innerHTML =
+            `<span style="color:var(--success)">recorded ${(sttRecordedBlob.size/1024).toFixed(0)} KB — click Transcribe</span>`;
+        };
+        sttRecorder.start();
+        sttRecording = true;
+        sttRecBtn.textContent = '⏹ Stop';
+        sttRecBtn.classList.add('recording');
+      } catch (e) {
+        document.getElementById('sttMeta').innerHTML = `<span class="resp-status err">mic error: ${e.message}</span>`;
+      }
+    });
+
+    sttRunBtn.addEventListener('click', async () => {
+      const blob = (sttFile.files && sttFile.files[0]) ? sttFile.files[0] : sttRecordedBlob;
+      if (!blob) {
+        showResp('sttResp', 'sttMeta', 'no audio', false, 'Select a file or record first.');
+        return;
+      }
+      const fd = new FormData();
+      fd.append('audio', blob, blob.name || 'recording.webm');
+      const lang = document.getElementById('sttLang').value;
+      if (lang) fd.append('language', lang);
+
+      sttRunBtn.disabled = true;
+      showResp('sttResp', 'sttMeta', 'transcribing…', true, '…');
+      const t0 = nowMs();
+      try {
+        const res = await fetch(`${API}/speech/transcribe`, { method: 'POST', body: fd });
+        const ms = Math.round(nowMs() - t0);
+        const data = await res.json();
+        showResp('sttResp', 'sttMeta', `HTTP ${res.status}`, res.ok, data, ` <span>${ms} ms</span>`);
+        if (res.ok && data.text) {
+          document.getElementById('chatMsg').value = data.text;  // ── chain STT → Chat
+          document.getElementById('chatMeta').innerHTML =
+            `<span class="chain-note" style="display:inline-block">⬇ transcript piped into Chat message</span>`;
+        }
+      } catch (e) {
+        showResp('sttResp', 'sttMeta', 'error', false, e.message);
+      } finally {
+        sttRunBtn.disabled = false;
+      }
+    });
+
+    // ── Card: Chat stream ───────────────────────
+    const chatRunBtn = document.getElementById('chatRunBtn');
+    chatRunBtn.addEventListener('click', async () => {
+      const msg = document.getElementById('chatMsg').value.trim();
+      if (!msg) { showResp('chatResp', 'chatMeta', 'empty', false, 'Enter a message.'); return; }
+      const audience = document.getElementById('chatAudience').value;
+      const rag = document.getElementById('chatRag').checked;
+      const imagesEl = document.getElementById('chatImages');
+      imagesEl.innerHTML = '';
+
+      chatRunBtn.disabled = true;
+      showResp('chatResp', 'chatMeta', 'streaming…', true, '');
+      const respBox = document.getElementById('chatResp');
+      respBox.textContent = '';
+      const t0 = nowMs();
+      let full = '';
+      try {
+        const res = await fetch(`${API}/chat/stream`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ messages: [{ role: 'user', content: msg }], stream: true, audience, rag }),
+        });
+        if (!res.ok) { showResp('chatResp', 'chatMeta', `HTTP ${res.status}`, false, await res.text()); chatRunBtn.disabled = false; return; }
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buffer = '';
+        const handle = (line) => {
+          if (!line.startsWith('data: ')) return;
+          const p = line.slice(6);
+          if (p === '[DONE]') return;
+          let d; try { d = JSON.parse(p); } catch { return; }
+          if (d.content) { full += d.content; respBox.textContent = full; }
+          if (d.image && d.image.image_base64) {
+            const card = document.createElement('div');
+            card.className = 'exhibit-image';
+            card.innerHTML = `<img src="data:image/jpeg;base64,${d.image.image_base64}" alt="${d.image.filename||''}">` +
+              `<div class="exhibit-image-caption"><strong>${d.image.filename||'Exhibit'}</strong>${d.image.description?': '+d.image.description:''}</div>`;
+            imagesEl.appendChild(card);
+          }
+        };
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += dec.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          for (const l of lines) handle(l);
+        }
+        if (buffer) handle(buffer);
+        const ms = Math.round(nowMs() - t0);
+        document.getElementById('chatMeta').innerHTML =
+          `<span class="resp-status ok">streamed</span> <span>${ms} ms</span> <span>${full.length} chars</span>`;
+        if (full.trim()) {
+          document.getElementById('ttsText').value = full;  // ── chain Chat → TTS
+          document.getElementById('ttsMeta').innerHTML =
+            `<span class="chain-note" style="display:inline-block">⬇ answer piped into TTS text</span>`;
+        }
+      } catch (e) {
+        showResp('chatResp', 'chatMeta', 'error', false, e.message);
+      } finally {
+        chatRunBtn.disabled = false;
+      }
+    });
+
+    // ── Card: TTS synthesize ────────────────────
+    const ttsRunBtn = document.getElementById('ttsRunBtn');
+    ttsRunBtn.addEventListener('click', async () => {
+      const text = document.getElementById('ttsText').value.trim();
+      if (!text) { showResp('ttsResp', 'ttsMeta', 'empty', false, 'Enter text.'); return; }
+      const audience = document.getElementById('ttsAudience').value;
+      const voice = document.getElementById('ttsVoice').value.trim();
+      const body = { text, audience };
+      if (voice) body.voice = voice;
+
+      ttsRunBtn.disabled = true;
+      showResp('ttsResp', 'ttsMeta', 'synthesizing…', true, '…');
+      const t0 = nowMs();
+      try {
+        const res = await fetch(`${API}/speech/synthesize`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        const ms = Math.round(nowMs() - t0);
+        const data = await res.json();
+        const audioEl = document.getElementById('ttsAudio');
+        if (res.ok && data.audio_base64) {
+          const bytes = Uint8Array.from(atob(data.audio_base64), c => c.charCodeAt(0));
+          const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
+          audioEl.src = url; audioEl.style.display = 'block';
+        }
+        // don't dump the huge base64 into the box — summarize it
+        const shown = { ...data };
+        if (shown.audio_base64) shown.audio_base64 = `<${shown.audio_base64.length} base64 chars>`;
+        showResp('ttsResp', 'ttsMeta', `HTTP ${res.status}`, res.ok, shown, ` <span>${ms} ms</span> <span>voice: ${data.voice||'—'}</span>`);
+      } catch (e) {
+        showResp('ttsResp', 'ttsMeta', 'error', false, e.message);
+      } finally {
+        ttsRunBtn.disabled = false;
+      }
+    });
+
+    // ── Card: Image search ──────────────────────
+    document.getElementById('imgRunBtn').addEventListener('click', async () => {
+      const query = document.getElementById('imgQuery').value.trim();
+      if (!query) { showResp('imgResp', 'imgMeta', 'empty', false, 'Enter a query.'); return; }
+      const top_k = parseInt(document.getElementById('imgTopK').value, 10) || 3;
+      const resultsEl = document.getElementById('imgResults');
+      resultsEl.innerHTML = '';
+      const t0 = nowMs();
+      try {
+        const res = await fetch(`${API}/images/search`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query, top_k }),
+        });
+        const ms = Math.round(nowMs() - t0);
+        const data = await res.json();
+        const n = Array.isArray(data) ? data.length : 0;
+        if (n > 0) {
+          for (const img of data) {
+            const card = document.createElement('div');
+            card.className = 'exhibit-image';
+            const score = img.score != null ? ` (score ${img.score.toFixed(3)})` : '';
+            card.innerHTML = `<img src="data:image/jpeg;base64,${img.image_base64}" alt="${img.filename||''}">` +
+              `<div class="exhibit-image-caption"><strong>${img.filename||'?'}</strong>${score}${img.description?'<br>'+img.description:''}</div>`;
+            resultsEl.appendChild(card);
+          }
+        }
+        const summarized = Array.isArray(data)
+          ? data.map(d => ({ ...d, image_base64: `<${(d.image_base64||'').length} base64 chars>` }))
+          : data;
+        showResp('imgResp', 'imgMeta', `HTTP ${res.status}`, res.ok, summarized, ` <span>${ms} ms</span> <span>${n} result${n!==1?'s':''}</span>`);
+      } catch (e) {
+        showResp('imgResp', 'imgMeta', 'error', false, e.message);
+      }
+    });
+
+    // ── Card: Session create ────────────────────
+    document.getElementById('sessRunBtn').addEventListener('click', async () => {
+      const session_id = document.getElementById('sessId').value.trim();
+      if (!session_id) { showResp('sessResp', 'sessMeta', 'empty', false, 'Enter a session_id.'); return; }
+      const audience = document.getElementById('sessAudience').value;
+      const fd = new FormData();
+      fd.append('session_id', session_id);
+      fd.append('audience', audience);
+      const t0 = nowMs();
+      try {
+        const res = await fetch(`${API}/session/create`, { method: 'POST', body: fd });
+        const ms = Math.round(nowMs() - t0);
+        const data = await res.json();
+        showResp('sessResp', 'sessMeta', `HTTP ${res.status}`, res.ok, data, ` <span>${ms} ms</span>`);
+      } catch (e) {
+        showResp('sessResp', 'sessMeta', 'error', false, e.message);
+      }
+    });
+
+    // ── Card: raw /health ───────────────────────
+    document.getElementById('healthRunBtn').addEventListener('click', async () => {
+      const t0 = nowMs();
+      try {
+        const res = await fetch(`${API}/health`);
+        const ms = Math.round(nowMs() - t0);
+        const data = await res.json();
+        showResp('healthResp', 'healthMeta', `HTTP ${res.status}`, res.ok, data, ` <span>${ms} ms</span>`);
+      } catch (e) {
+        showResp('healthResp', 'healthMeta', 'error', false, e.message);
+      }
+    });
   </script>
 </body>
 </html>
