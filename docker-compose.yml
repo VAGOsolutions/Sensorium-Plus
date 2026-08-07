@@ -1,15 +1,35 @@
-# Shared Qdrant vector database for the whole project.
-#
-# Used by BOTH:
-#   - the main backend (text RAG, `museum_text` collection) — runs on the host
-#     via `uv run python app.py`, connects at http://localhost:6333
-#   - image_service (`clip` collection) — runs in its own compose, connects at
-#     http://qdrant:6333 over the shared `sensorium_net` network.
+# Full backend stack: API + shared Qdrant + CLIP image service.
 #
 # Usage:
-#   docker network create sensorium_net   # once
-#   docker compose up -d                  # start shared Qdrant
+#   cp env.example .env      # fill in LLM_API_URL, MODEL_NAME, LITELLM_API_KEY
+#   docker compose up -d     # builds and starts all three services
 services:
+  backend:
+    build: .
+    container_name: sensorium-backend
+    ports:
+      - "8888:8888"
+    env_file:
+      - .env
+    environment:
+      # Override host-oriented values from .env with in-network addresses.
+      - QDRANT_URL=http://qdrant:6333
+      - IMAGE_SERVICE_URL=http://image_service:8000
+      - HOST=0.0.0.0
+      - PORT=8888
+      - SENSORIUM_DB_PATH=/app/db/sensorium.db
+    volumes:
+      # Runtime state that must survive a rebuild.
+      - backend_data:/app/.cache
+      - sensorium_db:/app/db
+      - ./logs:/app/logs
+    depends_on:
+      qdrant:
+        condition: service_started
+    networks:
+      - sensorium_net
+    restart: unless-stopped
+
   qdrant:
     image: qdrant/qdrant:v1.12.4
     container_name: qdrant
@@ -22,9 +42,30 @@ services:
       - sensorium_net
     restart: unless-stopped
 
+  image_service:
+    build: ./image_service
+    container_name: sensorium-image-service
+    ports:
+      - "8000:8000"
+    environment:
+      - QDRANT_URL=http://qdrant:6333
+    env_file:
+      - ./image_service/.env
+    volumes:
+      - ./image_service/images:/app/images
+      - ./image_service/logs:/app/logs
+    depends_on:
+      qdrant:
+        condition: service_started
+    networks:
+      - sensorium_net
+    restart: unless-stopped
+
 volumes:
   qdrant_storage:
+  backend_data:
+  sensorium_db:
 
 networks:
   sensorium_net:
-    external: true
+    driver: bridge

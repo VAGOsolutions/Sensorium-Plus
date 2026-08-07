@@ -1,10 +1,11 @@
-# image_service connects to the SHARED Qdrant (defined in the repo-root
-# docker-compose.yml), not its own. Both compose projects join the external
-# `sensorium_net` network so the DNS name `qdrant` resolves here.
+# Standalone compose for working on image_service alone.
 #
-# Prerequisites (run from repo root first):
-#   docker network create sensorium_net
-#   docker compose up -d          # starts shared qdrant
+# The normal way to run this service is the repo-root `docker compose up -d`,
+# which starts it together with the backend and Qdrant. Use this file only when
+# iterating on image_service by itself.
+#
+# It joins the network created by the root compose, so start that first:
+#   cd .. && docker compose up -d qdrant
 services:
   app:
     build: .
@@ -12,9 +13,15 @@ services:
       - "8000:8000"
     environment:
       - QDRANT_URL=http://qdrant:6333
+    env_file:
+      - .env
+    volumes:
+      - ./images:/app/images
+      - ./logs:/app/logs
     networks:
       - sensorium_net
 
 networks:
   sensorium_net:
     external: true
+    name: sensorium_sensorium_net

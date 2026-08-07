@@ -1,0 +1,17 @@
+# Keep the build context small — without this the 7.4G .venv and the 858M
+# Unity checkout get shipped to the daemon on every build.
+.venv/
+Sensorium-/
+chroma_db/
+.git/
+__pycache__/
+**/__pycache__/
+*.pyc
+*.egg-info/
+logs/
+test_output/
+sensorium.db
+.env
+image_service/
+docs/
+tests/

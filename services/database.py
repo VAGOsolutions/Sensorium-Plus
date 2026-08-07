@@ -1,6 +1,10 @@
+import os
+
 import aiosqlite
 
-DB_PATH = "sensorium.db"
+# Overridable so the container can point it at a mounted volume; defaults to
+# the repo root for host runs.
+DB_PATH = os.getenv("SENSORIUM_DB_PATH", "sensorium.db")
 
 async def init_db():
     """Initialize SQLite database and create tables if they don't exist."""

@@ -86,10 +86,6 @@ temp/
 
 # UV specific
 .uv/
-uv.lock
-
-# Docker
-.dockerignore
 
 # Test output
 test_output/
