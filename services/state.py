@@ -8,7 +8,7 @@ from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, ConfigDict
 from qdrant_client import QdrantClient
 
-from services.embedding_client import RunPodEmbeddingClient
+from services.embedding_client import EmbeddingClient
 from services.speech_service import SpeechService
 
 logger = logging.getLogger(__name__)
@@ -39,12 +39,12 @@ def initialize_rag_system() -> tuple:
         qdrant_url = os.getenv("QDRANT_URL", "http://localhost:6333")
         vector_store = QdrantClient(url=qdrant_url)
 
-        embedding_endpoint = os.getenv("EMBEDDING_API_URL")
-        embedding_model = RunPodEmbeddingClient(endpoint_url=embedding_endpoint)
+        embedding_model = EmbeddingClient()
 
         logger.info(
             f"RAG system initialized with Qdrant at {qdrant_url} "
-            f"and RunPod embedding endpoint: {embedding_endpoint}"
+            f"and {embedding_model.backend} embedding endpoint: "
+            f"{embedding_model.endpoint_url} (model={embedding_model.model})"
         )
         return vector_store, embedding_model
 

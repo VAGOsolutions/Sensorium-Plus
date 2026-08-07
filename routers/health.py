@@ -11,6 +11,11 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
+from services.embedding_client import (
+    DEFAULT_BACKEND as DEFAULT_EMBEDDING_BACKEND,
+    _BACKEND_DEFAULTS as EMBEDDING_BACKEND_DEFAULTS,
+)
+
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
@@ -71,24 +76,40 @@ async def _probe_llm(state) -> dict:
 
 
 async def _probe_embedding(state) -> dict:
-    url = os.getenv("EMBEDDING_API_URL")
-    model = os.getenv("EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B")
+    # Report against the live client when RAG initialized, so the dashboard
+    # reflects the backend actually in use rather than re-reading env.
+    client_obj = getattr(state, "embedding_model", None)
+    if client_obj is not None:
+        backend = getattr(client_obj, "backend", "unknown")
+        url = getattr(client_obj, "endpoint_url", None)
+        model = getattr(client_obj, "model", None)
+        headers = client_obj._headers()
+    else:
+        backend = (os.getenv("EMBEDDING_BACKEND") or DEFAULT_EMBEDDING_BACKEND).lower()
+        defaults = EMBEDDING_BACKEND_DEFAULTS.get(backend, {})
+        url = os.getenv("EMBEDDING_API_URL") or os.getenv(defaults.get("url_env", ""))
+        model = os.getenv("EMBEDDING_MODEL") or defaults.get("model")
+        key = os.getenv("EMBEDDING_API_KEY") or os.getenv(defaults.get("key_env", ""))
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+
     if not url:
-        return _result("embedding", "runpod", "remote", None, "unknown", None, "EMBEDDING_API_URL not set")
+        return _result("embedding", backend, "remote", None, "unknown", None, "embedding endpoint not set")
+
     start = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as client:
             r = await client.post(
                 f"{url.rstrip('/')}/v1/embeddings",
+                headers=headers,
                 json={"model": model, "input": ["ping"]},
             )
         ms = (time.perf_counter() - start) * 1000
         if r.status_code == 200:
-            return _result("embedding", "runpod", "remote", url, "up", ms, f"model={model}")
-        return _result("embedding", "runpod", "remote", url, "down", ms, f"HTTP {r.status_code}")
+            return _result("embedding", backend, "remote", url, "up", ms, f"model={model}")
+        return _result("embedding", backend, "remote", url, "down", ms, f"HTTP {r.status_code}")
     except Exception as e:
         ms = (time.perf_counter() - start) * 1000
-        return _result("embedding", "runpod", "remote", url, "down", ms, type(e).__name__)
+        return _result("embedding", backend, "remote", url, "down", ms, type(e).__name__)
 
 
 async def _probe_stt(state) -> dict:

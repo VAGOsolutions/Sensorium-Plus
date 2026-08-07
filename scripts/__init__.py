@@ -5,7 +5,7 @@ Contains:
 - document_parsers.py: Parse documents using PyMuPDF and python-docx
 - text_chunker.py: text chunking
 - load_documents.py: Load documents into vector database (main script)
-- ../embedding_client.py: RunPod embedding generation (shared)
+- ../embedding_client.py: embedding generation, runpod or litellm backend (shared)
 
 Main exports:
 - DocumentLoader: Document loader class

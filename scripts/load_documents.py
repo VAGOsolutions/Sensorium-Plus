@@ -27,8 +27,9 @@ logger = logging.getLogger(__name__)
 try:
     from qdrant_client import QdrantClient
     from qdrant_client.models import Distance, VectorParams, PointStruct
+    from dotenv import load_dotenv
     sys.path.insert(0, str(Path(__file__).parent.parent))
-    from services.embedding_client import RunPodEmbeddingClient
+    from services.embedding_client import EmbeddingClient
     # Local imports
     from document_parsers import parse_document
     from text_chunker import chunk_text
@@ -36,6 +37,9 @@ except ImportError as e:
     logger.error(f"Missing dependency: {e}")
     logger.error("Please install: cd scripts && uv sync")
     sys.exit(1)
+
+# Read the project-root .env so this script sees the same backend config as app.py.
+load_dotenv(project_root / ".env")
 
 
 class DocumentLoader:
@@ -55,8 +59,6 @@ class DocumentLoader:
             data_dir = str(Path(__file__).parent.parent / "data")
         if qdrant_url is None:
             qdrant_url = os.getenv("QDRANT_URL", "http://localhost:6333")
-        if embedding_endpoint is None:
-            embedding_endpoint = os.getenv("EMBEDDING_API_URL")
         self.data_dir = Path(data_dir)
         self.qdrant_url = qdrant_url
         self.collection_name = collection_name
@@ -67,9 +69,12 @@ class DocumentLoader:
         logger.info(f"Connecting to Qdrant at {qdrant_url}")
         self.vector_store = QdrantClient(url=qdrant_url)
 
-        # Initialize embedding model
-        logger.info(f"Using RunPod embedding endpoint: {embedding_endpoint}")
-        self.embedding_model = RunPodEmbeddingClient(endpoint_url=embedding_endpoint)
+        # Initialize embedding model (backend from EMBEDDING_BACKEND)
+        self.embedding_model = EmbeddingClient(endpoint_url=embedding_endpoint)
+        logger.info(
+            f"Using {self.embedding_model.backend} embedding endpoint: "
+            f"{self.embedding_model.endpoint_url} (model={self.embedding_model.model})"
+        )
         logger.info("✓ Initialization complete")
     
     def load_documents(self) -> List[Dict]:
