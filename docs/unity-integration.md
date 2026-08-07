@@ -1,42 +1,92 @@
 # Sensorium+ Backend — Unity Integration Guide
 
-
-> **Backend version:** `3.3.0` (branch `feat/tool-call`).
-> **Last updated:** 2026-05-12.
-
+> **Backend version:** `3.3.0` (branch `feat/rag-qdrant-migration`).
+> **Last updated:** 2026-08-06.
 
 ---
 
+## 0. Running the backend locally
+
+**Prerequisites:** Docker.
+
+**Ask the backend team for** the values marked `←` below — they are not in the
+repo and the backend will not start without them.
+
+```bash
+# 1. Config
+cp env.example .env      # then fill in:
+                         #   LLM_API_URL      ←  chat model endpoint
+                         #   MODEL_NAME       ←  model id served there
+                         #   LITELLM_API_KEY  ←  embedding proxy key
+                         # (set EMBEDDING_BACKEND=litellm to use the proxy)
+
+# 2. Start everything
+docker compose up -d
+```
+
+That's the whole stack — three containers on one network:
+
+| Container                   | Port | Role                                     |
+| --------------------------- | ---- | ---------------------------------------- |
+| `sensorium-backend`       | 8888 | the API Unity talks to                   |
+| `qdrant`                  | 6333 | vector store (text RAG + image vectors)  |
+| `sensorium-image-service` | 8000 | CLIP image search, called by the backend |
+
+The first build takes several minutes (it installs PyTorch); later starts are
+seconds. `sensorium-image-service` loads CLIP weights on boot, so it needs
+~30s after the container is up before it answers.
+
+Data is kept in Docker volumes and survives `docker compose down`.
+
+```bash
+docker compose logs -f backend    # follow API logs
+docker compose restart backend    # after an .env change
+docker compose down               # stop (volumes survive)
+```
+
+### Verify it came up
+
+```bash
+curl http://localhost:8888/health
+```
+
+Two more views, both browser-only:
+
+- **`http://localhost:8888/docs`** — live Swagger schema for every endpoint.
+- **`http://localhost:8888/demo`** — demo UI. Tab *Backend Services* shows a
+  per-model health dashboard, useful for telling "backend is broken" apart from
+  "my request is malformed".
+
 ## 1. What's new (TL;DR)
 
-| Area | What's new | Action for Unity |
-|------|------------|------------------|
-| **Conversation history** | Backend now persists chat history per `session_id` in SQLite. | Generate a UUID once per visitor, send it with every chat request. |
-| **STT / TTS split** | New stand-alone endpoints `POST /speech/transcribe` and `POST /speech/synthesize`. | Finer control than the all-in-one `/chat/voice`. |
-| **Exhibit image lookup (tool calling)** | The LLM autonomously decides when to fetch an exhibit image; both `/chat/voice` and `/chat/stream` can now return image data. | Add a "show image card" UI hook. No extra request needed. |
-| **Audience profiles** | Backend ships four profiles: `children`, `students`, `adults`, `experts`. | Map the visitor's age (collected at welcome screen) to a profile and send it once when creating the session. |
-| **Health endpoint** | `GET /health` now reports image-service status too. | Use it at app start-up to detect a misconfigured backend. |
+| Area                                          | What's new                                                                            | Action for Unity                                                                                             |
+| --------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Conversation history**                | Backend now persists chat history per`session_id` in SQLite.                        | Generate a UUID once per visitor, send it with every chat request.                                           |
+| **STT / TTS split**                     | New stand-alone endpoints`POST /speech/transcribe` and `POST /speech/synthesize`. | Finer control than the all-in-one`/chat/voice`.                                                            |
+| **Exhibit image lookup (tool calling)** | The LLM autonomously decides when to fetch an exhibit image.                          | Add a "show image card" UI hook. No extra request needed.                                                    |
+| **Audience profiles**                   | Backend ships four profiles:`children`, `students`, `adults`, `experts`.      | Map the visitor's age (collected at welcome screen) to a profile and send it once when creating the session. |
+| **Health endpoint**                     | `GET /health` now reports image-service status too.                                 | Use it at app start-up to detect a misconfigured backend.                                                    |
 
 ---
 
 ## 2. Endpoint cheat sheet
 
-| Endpoint | Method | Purpose | Stateful (uses `session_id`)? |
-|----------|--------|---------|-------------------------------|
-| `/health` | GET | Probe all subsystems | — |
-| `/session/create` | POST (form) | Pre-register a session (optional) | yes |
-| `/chat/voice` | POST (multipart) | Audio → text + audio + optional image | yes |
-| `/chat/stream` | POST (JSON, SSE) | Streaming text reply, optional image events | yes |
-| `/speech/transcribe` | POST (multipart) | STT only | no |
-| `/speech/synthesize` | POST (JSON) | TTS only | no |
-| `/images/search` | POST (JSON) | Direct image search (Not called by Unity) | no |
-| `/demo` | GET | Browser demo UI (for reference) | — |
+| Endpoint               | Method           | Purpose                                     | Uses`session_id`? |
+| ---------------------- | ---------------- | ------------------------------------------- | ------------------- |
+| `/health`            | GET              | Probe all subsystems                        | —                  |
+| `/session/create`    | POST (form)      | Pre-register a session (optional)           | yes                 |
+| `/chat/voice`        | POST (multipart) | Audio → text + audio + optional image      | yes                 |
+| `/chat/stream`       | POST (JSON, SSE) | Streaming text reply, optional image events | yes                 |
+| `/speech/transcribe` | POST (multipart) | STT only                                    | no                  |
+| `/speech/synthesize` | POST (JSON)      | TTS only                                    | no                  |
+| `/images/search`     | POST (JSON)      | Direct image search (Not called by Unity)   | no                  |
+| `/demo`              | GET              | Browser demo UI (for reference)             | —                  |
 
 For the detailed endpoints schema run the backend and open `http://<host>:8888/docs`.
 
 ---
 
-## 3. Sessions & conversation history 
+## 3. Sessions & conversation history
 
 ### Before
 
@@ -57,8 +107,7 @@ App start / new visitor
         ├──[optional]── POST /session/create   (audience + UUID)
         │
         ▼
-POST /chat/voice  (session_id=<UUID>)   ← repeat for every turn
-POST /chat/stream (session_id=<UUID>)
+POST /chat/stream (session_id=<UUID>)   ← repeat for every turn
         │
         ▼
 Visitor leaves / "Restart conversation" button
@@ -77,29 +126,6 @@ data on the existing chat endpoints and render a card next to the reply.
 - At most **one image per turn**.
 - Image is delivered as **base64 (JPEG/PNG)** plus metadata.
 
-### `/chat/voice` response — new `images` field
-
-```json
-{
-  "user_text": "...",
-  "response_text": "...",
-  "audio_base64": "...",
-  "audio_format": "mp3",
-  "images": [
-    {
-      "filename": "rhino_robot.jpg",
-      "image_base64": "iVBORw0KGgoAAAANS...",
-      "description": "Industrial robot Rhino at the entrance",
-      "score": 0.42,
-      "keywords": ["rhino", "robot", "industrial"]
-    }
-  ]
-}
-```
-
-`images` is **always present**. Render the card only when the array is
-non-empty.
-
 ### `/chat/stream` SSE — new `image` event
 
 The stream now emits an extra event **before** the first `content` chunk
@@ -115,17 +141,16 @@ data: [DONE]
 
 Event types to handle:
 
-| Event payload | Meaning |
-|---------------|---------|
-| `{"image": {...}}` | 0 or 1 occurrence, always before the first `content` |
-| `{"content": "..."}` | Append to the running reply |
-| `{"error": "...", "error_type": "..."}` | Show error |
-| `[DONE]` (literal string, not JSON) | Stream end |
+| Event payload                             | Meaning                                               |
+| ----------------------------------------- | ----------------------------------------------------- |
+| `{"image": {...}}`                      | 0 or 1 occurrence, always before the first`content` |
+| `{"content": "..."}`                    | Append to the running reply                           |
+| `{"error": "...", "error_type": "..."}` | Show error                                            |
+| `[DONE]` (literal string, not JSON)     | Stream end                                            |
 
 Note: The base64 image payload can be large and may be split
 across multiple TCP chunks. Buffer the incoming bytes and only parse a
-line as JSON once you've received a complete `\n\n` boundary. The
-JavaScript demo client in `static/index.html` shows a correct pattern.
+line as JSON once you've received a complete `\n\n` boundary. 
 
 ---
 
@@ -219,7 +244,7 @@ curl -X POST http://<host>:8888/session/create \
 
 ---
 
-### 5.3 `POST /chat/voice` 
+### 5.3 `POST /chat/voice`
 
 **Request** — `multipart/form-data`
 
@@ -270,12 +295,12 @@ curl -X POST http://<host>:8888/chat/voice \
 
 **Common error responses**
 
-| Status | Body | Meaning |
-|--------|------|---------|
-| `400`  | `{"detail": "Empty audio file"}` | Uploaded `audio` field is empty |
-| `400`  | `{"detail": "Could not recognize any speech in the audio"}` | STT returned empty text |
-| `503`  | `{"detail": "Speech service not available"}` | Whisper / edge-tts not initialized |
-| `500`  | `{"detail": "Chat generation failed: ..."}` | LLM call failed |
+| Status  | Body                                                          | Meaning                            |
+| ------- | ------------------------------------------------------------- | ---------------------------------- |
+| `400` | `{"detail": "Empty audio file"}`                            | Uploaded`audio` field is empty   |
+| `400` | `{"detail": "Could not recognize any speech in the audio"}` | STT returned empty text            |
+| `503` | `{"detail": "Speech service not available"}`                | Whisper / edge-tts not initialized |
+| `500` | `{"detail": "Chat generation failed: ..."}`                 | LLM call failed                    |
 
 ---
 
@@ -367,11 +392,11 @@ curl -X POST http://<host>:8888/speech/transcribe \
 
 **Common errors**
 
-| Status | Body | Meaning |
-|--------|------|---------|
-| `400`  | `{"detail": "Empty audio file"}` | No bytes uploaded |
-| `400`  | `{"detail": "Could not recognize any speech in the audio"}` | Silence / too noisy |
-| `503`  | `{"detail": "Speech service not available"}` | Whisper not initialized |
+| Status  | Body                                                          | Meaning                 |
+| ------- | ------------------------------------------------------------- | ----------------------- |
+| `400` | `{"detail": "Empty audio file"}`                            | No bytes uploaded       |
+| `400` | `{"detail": "Could not recognize any speech in the audio"}` | Silence / too noisy     |
+| `503` | `{"detail": "Speech service not available"}`                | Whisper not initialized |
 
 ---
 
@@ -391,6 +416,7 @@ curl -X POST http://<host>:8888/speech/synthesize \
 ```
 
 Optional fields:
+
 - `voice` — override the auto-selected voice (e.g. `"de-DE-KatjaNeural"`).
 - `rate`  — speech rate, e.g. `"+10%"` faster, `"-20%"` slower.
 - `volume` — same syntax as `rate`.
@@ -407,11 +433,10 @@ Optional fields:
 
 **Common errors**
 
-| Status | Body | Meaning |
-|--------|------|---------|
-| `400`  | `{"detail": "Text cannot be empty"}` | `text` is empty or whitespace |
-| `500`  | `{"detail": "Synthesis failed: ..."}` | edge-tts request failed |
-| `503`  | `{"detail": "Speech service not available"}` | TTS not initialized |
+| Status  | Body                                           | Meaning                         |
+| ------- | ---------------------------------------------- | ------------------------------- |
+| `400` | `{"detail": "Text cannot be empty"}`         | `text` is empty or whitespace |
+| `500` | `{"detail": "Synthesis failed: ..."}`        | edge-tts request failed         |
+| `503` | `{"detail": "Speech service not available"}` | TTS not initialized             |
 
 ---
-

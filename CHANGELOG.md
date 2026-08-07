@@ -5,6 +5,70 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.0] — 2026-07-29
+
+### Added
+
+- **Pluggable STT/TTS backends** — `STT_BACKEND` / `TTS_BACKEND` select
+  `local` (faster-whisper / edge-tts) or `remote` (OpenAI-compatible endpoint).
+  - `services/remote_speech_client.py`: `RemoteSTTClient` (`/v1/audio/transcriptions`)
+    and `RemoteTTSClient` (`/v1/audio/speech`).
+  - Falls back to local when a remote URL is unset; edge-tts/faster-whisper are
+    lazy-imported so remote-only deploys can skip those deps.
+  - Endpoint request/response contract is unchanged — transparent to Unity.
+- **`GET /health/models`** — actively probes each model service (LLM,
+  embedding, STT, TTS, CLIP + optional RunPod STT/TTS monitors) concurrently,
+  reporting `up`/`down` + latency, with credentials redacted.
+- **Pluggable embedding backends** — `EMBEDDING_BACKEND` selects `runpod`
+  (self-hosted pod) or `litellm` (OpenAI-compatible proxy), mirroring the
+  STT/TTS pattern.
+  - `RunPodEmbeddingClient` generalised to `EmbeddingClient` (old name kept as
+    an alias); model id and bearer token are now configurable per backend
+    instead of the model being hardcoded.
+  - Per-backend defaults for URL / key / model, overridable by the generic
+    `EMBEDDING_API_URL`, `EMBEDDING_API_KEY` and `EMBEDDING_MODEL`.
+  - Both backends serve Qwen3-Embedding-0.6B at 1024 dims, so switching needs
+    no re-indexing.
+- **Demo UI** reworked into tabs (`static/index.html`): the conversation demo
+  plus a new **Backend Services** panel — model-health dashboard, per-endpoint
+  test cards, and STT→chat→TTS chaining.
+- Unit tests: `tests/test_search_documents.py`, `tests/test_speech_backends.py`
+  (mocked, run offline).
+
+### Changed
+
+- **RAG store migrated ChromaDB → Qdrant** (`museum_text` collection).
+  - Read path uses Qdrant cosine `query_points`; write path recreates the
+    collection + upserts.
+  - Threshold renamed `RAG_DISTANCE_THRESHOLD` → `RAG_SCORE_THRESHOLD` and
+    semantics flipped from L2 `distance < 25.0` to cosine `score >= 0.4`.
+  - `/health` reports the Qdrant collection via the count API.
+  - Deps: `chromadb` → `qdrant-client` in both `pyproject.toml` files.
+  - New root `docker-compose.yml` for shared Qdrant on an external network;
+    `image_service` joins it; existing 1618 vectors copied over.
+- Embedding endpoint now sourced from `EMBEDDING_API_URL` (no hardcoded URL).
+- Embedding health probe reports the backend actually in use (reading the live
+  client when RAG is up) instead of always labelling the provider `runpod`, and
+  now sends the bearer token so authenticated endpoints probe as `up`.
+
+### Fixed
+
+- Session history is now injected into the `/chat/stream` LLM payload
+  (previously dropped, so multi-turn context never reached the model).
+- Pinned `haystack-ai<3` (3.0 dropped the `AsyncPipeline` export).
+- `scripts/load_documents.py` never loaded `.env`, so it silently ran on
+  whatever was in the shell environment; it now reads the project-root `.env`
+  like `app.py`.
+- Embedding responses are ordered by the `index` field before use — an
+  out-of-order batch response would otherwise mismatch vectors with their
+  source chunks.
+
+### Security
+
+- Stopped tracking `.env` (`git rm --cached` + gitignore); added `env.example`.
+- Removed hardcoded endpoints/keys from source and docs; purged secrets from
+  git history.
+
 ## [3.3.0] — 2026-05-12
 
 ### Added
