@@ -29,7 +29,7 @@ try:
     from qdrant_client.models import Distance, VectorParams, PointStruct
     from dotenv import load_dotenv
     sys.path.insert(0, str(Path(__file__).parent.parent))
-    from services.embedding_client import EmbeddingClient
+    from services.embedding_client import build_embedding_client
     # Local imports
     from document_parsers import parse_document
     from text_chunker import chunk_text
@@ -70,7 +70,7 @@ class DocumentLoader:
         self.vector_store = QdrantClient(url=qdrant_url)
 
         # Initialize embedding model (backend from EMBEDDING_BACKEND)
-        self.embedding_model = EmbeddingClient(endpoint_url=embedding_endpoint)
+        self.embedding_model = build_embedding_client(endpoint_url=embedding_endpoint)
         logger.info(
             f"Using {self.embedding_model.backend} embedding endpoint: "
             f"{self.embedding_model.endpoint_url} (model={self.embedding_model.model})"

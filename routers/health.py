@@ -84,6 +84,20 @@ async def _probe_embedding(state) -> dict:
         url = getattr(client_obj, "endpoint_url", None)
         model = getattr(client_obj, "model", None)
         headers = client_obj._headers()
+
+        # The local backend has no HTTP endpoint; exercise it in-process instead.
+        if backend == "local":
+            start = time.perf_counter()
+            try:
+                vec = await asyncio.to_thread(client_obj.encode, ["ping"])
+                ms = (time.perf_counter() - start) * 1000
+                dim = len(vec[0]) if len(vec) else 0
+                return _result("embedding", backend, "local", url, "up", ms,
+                               f"model={model} dim={dim}")
+            except Exception as e:
+                ms = (time.perf_counter() - start) * 1000
+                return _result("embedding", backend, "local", url, "down", ms,
+                               f"{type(e).__name__}: {e}"[:120])
     else:
         backend = (os.getenv("EMBEDDING_BACKEND") or DEFAULT_EMBEDDING_BACKEND).lower()
         defaults = EMBEDDING_BACKEND_DEFAULTS.get(backend, {})

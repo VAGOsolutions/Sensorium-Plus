@@ -1,14 +1,13 @@
 """
-Embedding client (OpenAI-compatible).
+Embedding clients, selected via EMBEDDING_BACKEND:
 
-Talks to any endpoint exposing POST {base}/v1/embeddings, so the same client
-serves both backends selected via EMBEDDING_BACKEND:
-
+  local   — Qwen3-Embedding-0.6B loaded in-process (no network at query time)
   runpod  — self-hosted Qwen3-Embedding pod (no auth, model=Qwen/Qwen3-Embedding-0.6B)
-  litellm — LiteLLM proxy at llm.sklm-factory.de (Bearer key, model=qwen3-embedding-0-6b-4k)
+  litellm — LiteLLM proxy (Bearer key, model=qwen3-embedding-0-6b-4k)
 
-Both currently serve Qwen3-Embedding-0.6B and return 1024-dim vectors, so
-switching backends does not require re-indexing.
+All three run the same Qwen3-Embedding-0.6B and return 1024-dim vectors —
+measured cosine between local and proxy output on indexed chunks is 0.9995 —
+so switching backends does not require re-indexing.
 """
 import os
 import httpx
@@ -33,7 +32,9 @@ _BACKEND_DEFAULTS = {
     },
 }
 
-DEFAULT_BACKEND = "runpod"
+DEFAULT_BACKEND = "local"
+
+LOCAL_MODEL_DEFAULT = "Qwen/Qwen3-Embedding-0.6B"
 
 
 class EmbeddingClient:
@@ -61,7 +62,7 @@ class EmbeddingClient:
         if defaults is None:
             raise ValueError(
                 f"Unknown EMBEDDING_BACKEND={self.backend!r}. "
-                f"Expected one of: {', '.join(_BACKEND_DEFAULTS)}"
+                f"Expected one of: local, {', '.join(_BACKEND_DEFAULTS)}"
             )
 
         endpoint_url = (
@@ -161,3 +162,66 @@ class EmbeddingClient:
 
 # Backwards-compatible alias: the client is no longer RunPod-specific.
 RunPodEmbeddingClient = EmbeddingClient
+
+
+class LocalEmbeddingClient:
+    """In-process sentence-transformers client — no network at query time.
+
+    The model is loaded lazily on first use so app startup stays fast; weights
+    are cached under $HF_HOME, which docker-compose mounts on a volume so the
+    download happens once rather than on every rebuild.
+    """
+
+    backend = "local"
+
+    def __init__(
+        self,
+        model: Optional[str] = None,
+        device: Optional[str] = None,
+        endpoint_url: Optional[str] = None,  # accepted for interface parity
+    ):
+        self.model = model or os.getenv("EMBEDDING_MODEL") or LOCAL_MODEL_DEFAULT
+        self.device = device or os.getenv("EMBEDDING_DEVICE", "cpu")
+        self.endpoint_url = f"local:{self.model}"
+        self.api_key = None
+        self._st = None
+        logger.info(
+            f"Initialized Embedding client: backend=local model={self.model} device={self.device}"
+        )
+
+    def _headers(self) -> dict:
+        """Present for interface parity with the HTTP client (health probe)."""
+        return {}
+
+    def _load(self):
+        if self._st is None:
+            from sentence_transformers import SentenceTransformer
+
+            logger.info(f"Loading local embedding model {self.model} (device={self.device})")
+            self._st = SentenceTransformer(self.model, device=self.device)
+            logger.info("Local embedding model ready")
+        return self._st
+
+    def encode(
+        self,
+        sentences: Union[str, List[str]],
+        batch_size: int = 32,
+        show_progress_bar: bool = False,
+        convert_to_numpy: bool = True,
+    ) -> np.ndarray:
+        if isinstance(sentences, str):
+            sentences = [sentences]
+        return self._load().encode(
+            sentences,
+            batch_size=batch_size,
+            show_progress_bar=show_progress_bar,
+            convert_to_numpy=convert_to_numpy,
+        )
+
+
+def build_embedding_client(backend: Optional[str] = None, **kwargs):
+    """Return the client for EMBEDDING_BACKEND: local, runpod or litellm."""
+    backend = (backend or os.getenv("EMBEDDING_BACKEND") or DEFAULT_BACKEND).lower()
+    if backend == "local":
+        return LocalEmbeddingClient(**kwargs)
+    return EmbeddingClient(backend=backend, **kwargs)

@@ -8,7 +8,7 @@ from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, ConfigDict
 from qdrant_client import QdrantClient
 
-from services.embedding_client import EmbeddingClient
+from services.embedding_client import build_embedding_client
 from services.speech_service import SpeechService
 
 logger = logging.getLogger(__name__)
@@ -20,6 +20,7 @@ class AppState(BaseModel):
     vector_store: Any = None
     embedding_model: Any = None
     llm_api_url: str
+    llm_api_key: Optional[str] = None
     model_name: str
     llm_timeout: float = 120.0
     llm_temperature: float = 0.7
@@ -39,7 +40,7 @@ def initialize_rag_system() -> tuple:
         qdrant_url = os.getenv("QDRANT_URL", "http://localhost:6333")
         vector_store = QdrantClient(url=qdrant_url)
 
-        embedding_model = EmbeddingClient()
+        embedding_model = build_embedding_client()
 
         logger.info(
             f"RAG system initialized with Qdrant at {qdrant_url} "
