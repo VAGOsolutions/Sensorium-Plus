@@ -7,6 +7,12 @@ import httpx
 logger = logging.getLogger(__name__)
 
 
+def llm_headers(app_state) -> dict:
+    """Bearer header when the LLM endpoint is a proxy that needs one."""
+    key = getattr(app_state, "llm_api_key", None)
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
 SEARCH_EXHIBIT_IMAGES_TOOL: Dict[str, Any] = {
     "type": "function",
     "function": {
@@ -70,13 +76,17 @@ async def detect_image_intent(
         "temperature": 0.1,
         "max_tokens": 100,
         # Disable Qwen3.5 thinking mode — reasoning would waste tokens on a routing decision.
+        # Disable thinking. vLLM honours chat_template_kwargs; the LiteLLM proxy
+        # ignores it and needs reasoning_effort, so send both.
         "chat_template_kwargs": {"enable_thinking": False},
+        "reasoning_effort": "none",
     }
 
     try:
         async with httpx.AsyncClient(timeout=app_state.llm_timeout) as client:
             r = await client.post(
                 f"{app_state.llm_api_url}/v1/chat/completions",
+                headers=llm_headers(app_state),
                 json=payload,
             )
     except (httpx.ConnectError, httpx.TimeoutException) as e:

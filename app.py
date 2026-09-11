@@ -45,6 +45,8 @@ async def lifespan(app: FastAPI):
     session_service = SessionService()
     
     llm_api_url = os.getenv("LLM_API_URL")
+    # Proxies (LiteLLM) need a bearer token; a bare vLLM server does not.
+    llm_api_key = os.getenv("LLM_API_KEY") or os.getenv("LITELLM_API_KEY")
     model_name = os.getenv("MODEL_NAME")
     llm_timeout = float(os.getenv("LLM_TIMEOUT", "120"))
     llm_temperature = float(os.getenv("LLM_TEMPERATURE", "0.7"))
@@ -69,6 +71,7 @@ async def lifespan(app: FastAPI):
         vector_store=vector_store,
         embedding_model=embedding_model,
         llm_api_url=llm_api_url,
+        llm_api_key=llm_api_key,
         model_name=model_name,
         llm_timeout=llm_timeout,
         llm_temperature=llm_temperature,

@@ -62,17 +62,21 @@ async def _probe_llm(state) -> dict:
     url = state.llm_api_url
     if not url:
         return _result("llm", "vllm", "remote", None, "unknown", None, "LLM_API_URL not set")
+    key = getattr(state, "llm_api_key", None)
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    # A keyed endpoint is a proxy; a bare one is the vLLM server itself.
+    provider = "litellm" if key else "vllm"
     start = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as client:
-            r = await client.get(f"{url.rstrip('/')}/v1/models")
+            r = await client.get(f"{url.rstrip('/')}/v1/models", headers=headers)
         ms = (time.perf_counter() - start) * 1000
         if r.status_code == 200:
-            return _result("llm", "vllm", "remote", url, "up", ms, f"model={state.model_name}")
-        return _result("llm", "vllm", "remote", url, "down", ms, f"HTTP {r.status_code}")
+            return _result("llm", provider, "remote", url, "up", ms, f"model={state.model_name}")
+        return _result("llm", provider, "remote", url, "down", ms, f"HTTP {r.status_code}")
     except Exception as e:
         ms = (time.perf_counter() - start) * 1000
-        return _result("llm", "vllm", "remote", url, "down", ms, type(e).__name__)
+        return _result("llm", provider, "remote", url, "down", ms, type(e).__name__)
 
 
 async def _probe_embedding(state) -> dict:

@@ -16,7 +16,7 @@ from services.state import AppState, search_documents
 from services.session_service import SessionService
 from services.logger import get_interaction_logger
 from services.utils import strip_emojis
-from services.tools import detect_image_intent, execute_image_search
+from services.tools import detect_image_intent, execute_image_search, llm_headers as _llm_headers
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -176,7 +176,10 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
         "top_p": app_state.llm_top_p,
         "max_tokens": app_state.llm_max_tokens,
         # Disable Qwen3.5 thinking mode — otherwise reasoning tokens exhaust max_tokens.
+        # Disable thinking. vLLM honours chat_template_kwargs; the LiteLLM proxy
+        # ignores it and needs reasoning_effort, so send both.
         "chat_template_kwargs": {"enable_thinking": False},
+        "reasoning_effort": "none",
     }
 
     logger.info(f"Making request to RunPod with {len(api_messages)} messages")
@@ -187,6 +190,7 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
             async with client.stream(
                 "POST",
                 f"{app_state.llm_api_url}/v1/chat/completions",
+                headers=_llm_headers(app_state),
                 json=api_payload,
             ) as response:
                 logger.info(f"RunPod response status: {response.status_code}")
