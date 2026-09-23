@@ -198,7 +198,16 @@ class LocalEmbeddingClient:
             from sentence_transformers import SentenceTransformer
 
             logger.info(f"Loading local embedding model {self.model} (device={self.device})")
-            self._st = SentenceTransformer(self.model, device=self.device)
+            try:
+                # Prefer the cached copy: without local_files_only the hub is
+                # contacted for a revision check on every load, so an offline
+                # host hangs on retries even though the weights are present.
+                self._st = SentenceTransformer(
+                    self.model, device=self.device, local_files_only=True
+                )
+            except Exception:
+                logger.info("Model not in cache — downloading (needs network, once)")
+                self._st = SentenceTransformer(self.model, device=self.device)
             logger.info("Local embedding model ready")
         return self._st
 
