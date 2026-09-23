@@ -7,17 +7,18 @@ Backend for the **Sensorium museum owl** — a voice-enabled chatbot for museum 
 ```
 Unity XR Client ──HTTP──▶ FastAPI Backend (:8888)
                               ├── STT (faster-whisper local · or remote endpoint)
-                              ├── LLM (Qwen3.5-27B-AWQ, external vLLM)
+                              ├── LLM (Qwen3-27B via proxy — external, needs a GPU)
                               │    └── tool calling → image search
                               ├── TTS (edge-tts · or remote endpoint)
-                              ├── RAG (Qdrant `museum_text` + embeddings: LiteLLM proxy)
+                              ├── RAG (Qdrant `museum_text` + embeddings: in-process, local)
                               └──proxy──▶ Image Service (:8000)
                                             └── CLIP embeddings → Qdrant `clip`
 
                     Shared Qdrant (:6333) ◀── both `museum_text` & `clip`
 
 All three (backend, Qdrant, image service) run as containers from the root
-`docker-compose.yml`; the LLM and the embedding endpoint are external.
+`docker-compose.yml`. Embeddings, STT and CLIP run in-process; only the
+chat LLM is external — 27B needs a GPU these containers do not have.
 ```
 
 ## Endpoints
@@ -40,7 +41,7 @@ Audience profiles: `children` · `students` · `adults` · `experts`
 Launch the backend so an XR/client app can consume it. Requires Docker.
 
 ```bash
-[ -f .env ] || cp env.example .env   # then fill in the endpoints (see comments)
+[ -f .env ] || cp env.example .env   # ready to use, nothing to fill in
 docker compose up -d                 # serves http://localhost:8888
 ```
 
