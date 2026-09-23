@@ -11,27 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Local embedding backend** — `EMBEDDING_BACKEND=local` (now the default)
   runs Qwen3-Embedding-0.6B in-process via `sentence-transformers`, which was
-  already a dependency. The `litellm` and `runpod` HTTP backends remain.
-  - The proxy this depended on had its key revoked once and its model
-    allowlist changed twice in a day, taking RAG down each time.
-  - Faster too: ~90ms per query versus ~450ms via the proxy, with no network
-    round trip.
-  - Existing vectors are reused — no re-indexing. Verified by comparing
-    stored vectors against freshly computed ones for indexed chunks: cosine
-    0.9995, same 1024 dims, same model.
-  - Weights load lazily on first encode and cache in the `backend_data`
-    volume, so the ~1.2GB download happens once rather than per rebuild.
+  already a dependency. Weights load lazily on first encode and cache in the `backend_data`
+  volume, so the ~1.2GB download happens once rather than per rebuild.
 
 ### Changed
 
 - `env.example` ships the endpoint and key actually in use instead of
   placeholders, so `cp env.example .env && docker compose up -d` works with
-  nothing to fill in. The repo is private and the Unity team needs a setup
-  that does not depend on a side-channel.
-- Unity integration guide: section 0 rewritten for that flow, troubleshooting
-  table restored with the failure modes hit since (first-run model download,
-  containers losing their route across a network rebuild), and the `/health`
-  example corrected against a real response.
+  nothing to fill in.
+- Unity integration guide: section 0 rewritten for that flow.
 
 ### Fixed
 
