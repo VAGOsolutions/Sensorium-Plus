@@ -17,8 +17,9 @@ Unity XR Client ──HTTP──▶ FastAPI Backend (:8888)
                     Shared Qdrant (:6333) ◀── both `museum_text` & `clip`
 
 All three (backend, Qdrant, image service) run as containers from the root
-`docker-compose.yml`. Embeddings, STT and CLIP run in-process; only the
-chat LLM is external — 27B needs a GPU these containers do not have.
+`docker-compose.yml`. Embeddings and STT run inside the backend process,
+CLIP in its own local container — none of them leave your machine. Only the
+chat LLM is external: 27B needs a GPU these containers do not have.
 ```
 
 ## Endpoints

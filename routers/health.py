@@ -315,7 +315,8 @@ async def health(request: Request):
             "GET  /demo",
         ],
         "llm": {
-            "provider": "runpod",
+            # A keyed endpoint is a proxy; a bare one is the vLLM server itself.
+            "provider": "litellm" if getattr(state, "llm_api_key", None) else "vllm",
             "endpoint": state.llm_api_url,
             "model": state.model_name,
             "ready": True,

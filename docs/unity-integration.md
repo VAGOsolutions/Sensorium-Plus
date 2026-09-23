@@ -7,22 +7,19 @@
 
 ## 0. Running the backend locally
 
-**Prerequisites:** Docker.
-
-**Ask the backend team for** the values marked `←` below — they are not in the
-repo and the backend will not start without them.
+**Prerequisites:** Docker. Nothing else — Python and every model dependency
+live inside the containers.
 
 ```bash
-# 1. Config
-cp env.example .env      # then fill in:
-                         #   LLM_API_URL      ←  chat model endpoint
-                         #   MODEL_NAME       ←  model id served there
-                         #   LITELLM_API_KEY  ←  embedding proxy key
-                         # (set EMBEDDING_BACKEND=litellm to use the proxy)
-
-# 2. Start everything
+cp env.example .env      # working values, nothing to fill in
 docker compose up -d
 ```
+
+Embeddings and speech-to-text run inside the backend process and CLIP image
+search in its own container, so none of those leave your machine. The chat
+LLM is the one exception: it is a 27B model that needs a GPU these containers
+do not have, so it is called over the network and `env.example` ships the
+endpoint and key for it.
 
 That's the whole stack — three containers on one network:
 
@@ -56,6 +53,31 @@ Two more views, both browser-only:
 - **`http://localhost:8888/demo`** — demo UI. Tab *Backend Services* shows a
   per-model health dashboard, useful for telling "backend is broken" apart from
   "my request is malformed".
+
+Check three fields in `/health` before pointing Unity at it:
+
+| Field                                | Expected | If wrong                                                        |
+| ------------------------------------ | -------- | --------------------------------------------------------------- |
+| `llm.ready`                          | `true`   | the chat endpoint is unreachable — tell the backend team         |
+| `rag.collection.count`               | `> 0`    | Qdrant empty or unreachable — tell the backend team              |
+| `image_service.reachable`            | `true`   | CLIP still loading; wait ~30s and retry                          |
+
+### Troubleshooting
+
+Start with `docker compose ps` (are all three `Up`?) and
+`docker compose logs backend`.
+
+| Symptom | Cause / fix |
+|---------|-------------|
+| `port is already allocated` on `up` | Something else holds `:8888`, `:6333` or `:8000`. Stop it, or change the host side of the port mapping in `docker-compose.yml`. |
+| First start hangs for minutes | The backend downloads the embedding model (~1.2GB) once into a volume. Later starts read it from there and need no network. |
+| `/health` → `rag.enabled: false` | Qdrant container not healthy — `docker compose logs qdrant`. |
+| Chat replies but never cites exhibits | RAG returned nothing — check `rag.collection.count > 0`. |
+| `llm` probe `down` with HTTP 401/403 | The key in `.env` was revoked or lost access to that model. Tell the backend team. |
+| `clip` probe `down`, `ConnectError` | Image service still loading CLIP weights. Wait ~30s; if it persists, `docker compose logs image_service`. |
+| `clip` is `up` but `indexed_images=0` | Containers fine, image library empty — ask the backend team to index the exhibit images. |
+| Containers up but they cannot reach each other | A container left running across a network rebuild loses its route. `docker compose down && docker compose up -d`. |
+| `.env` edit had no effect | The API reads it at startup: `docker compose restart backend`. |
 
 ## 1. What's new (TL;DR)
 
@@ -182,16 +204,16 @@ curl http://<host>:8888/health
     "GET  /demo"
   ],
   "llm": {
-    "provider": "runpod",
-    "endpoint": "http://<llm-host>:<port>",
-    "model": "cyankiwi/Qwen3.5-27B-AWQ-4bit",
+    "provider": "litellm",
+    "endpoint": "https://<llm-host>",
+    "model": "hf-co-unsloth-qwen3-8-27b-gguf-ud-q4-k-xl-128k",
     "ready": true
   },
   "rag": {
     "enabled": true,
     "vector_store": true,
     "embedding_model": true,
-    "collection": { "name": "museum_text", "count": 123 }
+    "collection": { "name": "museum_text", "count": 1617 }
   },
   "speech": {
     "stt_enabled": true,
@@ -206,9 +228,9 @@ curl http://<host>:8888/health
   },
   "image_service": {
     "configured": true,
-    "url": "http://localhost:8000",
+    "url": "http://image_service:8000",
     "reachable": true,
-    "indexed_images": 84
+    "indexed_images": 5
   },
   "audience_profiles": ["children", "students", "adults", "experts"]
 }
