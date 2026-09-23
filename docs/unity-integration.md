@@ -1,7 +1,7 @@
 # Sensorium+ Backend — Unity Integration Guide
 
-> **Backend version:** `3.3.0` (branch `feat/rag-qdrant-migration`).
-> **Last updated:** 2026-08-06.
+> **Backend version:** `3.5.0` (branch `feat/rag-qdrant-migration`).
+> **Last updated:** 2026-09-23.
 
 ---
 
@@ -53,31 +53,6 @@ Two more views, both browser-only:
 - **`http://localhost:8888/demo`** — demo UI. Tab *Backend Services* shows a
   per-model health dashboard, useful for telling "backend is broken" apart from
   "my request is malformed".
-
-Check three fields in `/health` before pointing Unity at it:
-
-| Field                                | Expected | If wrong                                                        |
-| ------------------------------------ | -------- | --------------------------------------------------------------- |
-| `llm.ready`                          | `true`   | the chat endpoint is unreachable — tell the backend team         |
-| `rag.collection.count`               | `> 0`    | Qdrant empty or unreachable — tell the backend team              |
-| `image_service.reachable`            | `true`   | CLIP still loading; wait ~30s and retry                          |
-
-### Troubleshooting
-
-Start with `docker compose ps` (are all three `Up`?) and
-`docker compose logs backend`.
-
-| Symptom | Cause / fix |
-|---------|-------------|
-| `port is already allocated` on `up` | Something else holds `:8888`, `:6333` or `:8000`. Stop it, or change the host side of the port mapping in `docker-compose.yml`. |
-| First start hangs for minutes | The backend downloads the embedding model (~1.2GB) once into a volume. Later starts read it from there and need no network. |
-| `/health` → `rag.enabled: false` | Qdrant container not healthy — `docker compose logs qdrant`. |
-| Chat replies but never cites exhibits | RAG returned nothing — check `rag.collection.count > 0`. |
-| `llm` probe `down` with HTTP 401/403 | The key in `.env` was revoked or lost access to that model. Tell the backend team. |
-| `clip` probe `down`, `ConnectError` | Image service still loading CLIP weights. Wait ~30s; if it persists, `docker compose logs image_service`. |
-| `clip` is `up` but `indexed_images=0` | Containers fine, image library empty — ask the backend team to index the exhibit images. |
-| Containers up but they cannot reach each other | A container left running across a network rebuild loses its route. `docker compose down && docker compose up -d`. |
-| `.env` edit had no effect | The API reads it at startup: `docker compose restart backend`. |
 
 ## 1. What's new (TL;DR)
 
@@ -172,7 +147,7 @@ Event types to handle:
 
 Note: The base64 image payload can be large and may be split
 across multiple TCP chunks. Buffer the incoming bytes and only parse a
-line as JSON once you've received a complete `\n\n` boundary. 
+line as JSON once you've received a complete `\n\n` boundary.
 
 ---
 
@@ -193,7 +168,7 @@ curl http://<host>:8888/health
 ```json
 {
   "status": "healthy",
-  "version": "3.3.0",
+  "version": "3.5.0",
   "endpoints": [
     "GET  /health",
     "POST /chat/stream",

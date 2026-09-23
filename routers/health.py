@@ -19,7 +19,7 @@ from services.embedding_client import (
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-VERSION = "3.3.0"
+VERSION = "3.5.0"
 
 # Per-probe timeout for /health/models. Short so one dead endpoint can't stall
 # the whole dashboard; all probes run concurrently.

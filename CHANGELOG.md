@@ -5,6 +5,52 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.5.0] — 2026-09-23
+
+### Added
+
+- **Local embedding backend** — `EMBEDDING_BACKEND=local` (now the default)
+  runs Qwen3-Embedding-0.6B in-process via `sentence-transformers`, which was
+  already a dependency. The `litellm` and `runpod` HTTP backends remain.
+  - The proxy this depended on had its key revoked once and its model
+    allowlist changed twice in a day, taking RAG down each time.
+  - Faster too: ~90ms per query versus ~450ms via the proxy, with no network
+    round trip.
+  - Existing vectors are reused — no re-indexing. Verified by comparing
+    stored vectors against freshly computed ones for indexed chunks: cosine
+    0.9995, same 1024 dims, same model.
+  - Weights load lazily on first encode and cache in the `backend_data`
+    volume, so the ~1.2GB download happens once rather than per rebuild.
+
+### Changed
+
+- `env.example` ships the endpoint and key actually in use instead of
+  placeholders, so `cp env.example .env && docker compose up -d` works with
+  nothing to fill in. The repo is private and the Unity team needs a setup
+  that does not depend on a side-channel.
+- Unity integration guide: section 0 rewritten for that flow, troubleshooting
+  table restored with the failure modes hit since (first-run model download,
+  containers losing their route across a network rebuild), and the `/health`
+  example corrected against a real response.
+
+### Fixed
+
+- LLM requests carried no `Authorization` header — fine against a bare vLLM
+  server, but any proxied endpoint rejects them. An optional `llm_api_key`
+  (`LLM_API_KEY`, falling back to `LITELLM_API_KEY`) now threads through
+  `AppState` to both call sites and the health probe.
+- Thinking was only disabled via `chat_template_kwargs`, which a proxied
+  Qwen3 model ignores: it consumed the whole `max_tokens` budget and the
+  reply came back empty. Tool calling masked this — the image event still
+  arrived, so the dashboard looked healthy while the visitor got a picture
+  with no text. `reasoning_effort` is now sent alongside it.
+- The cached embedding model could not load without network. Every
+  `SentenceTransformer` load did a hub revision check, so an offline host
+  hung on retries despite the weights being present. Verified with
+  `HF_HUB_OFFLINE=1`.
+- `/health` hardcoded `llm.provider` as `"runpod"`, reporting that while
+  talking to the proxy — the same bug already fixed in `/health/models`.
+
 ## [3.4.0] — 2026-07-29
 
 ### Added

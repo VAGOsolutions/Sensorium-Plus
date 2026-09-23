@@ -114,7 +114,7 @@ with audience-adapted answers, optionally enriched by RAG retrieval from the mus
 
 `children` · `students` · `adults` · `experts` — each adapts language complexity and TTS voice.
     """,
-    version="3.3.0",
+    version="3.5.0",
 )
 
 
