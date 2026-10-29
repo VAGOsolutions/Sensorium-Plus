@@ -88,7 +88,7 @@ services:
     image: sensorium-backend
     pull_policy: never
     network_mode: service:qdrant
-    command: ["uv", "run", "--frozen", "--no-dev", "python", "-m", "scripts.seed"]
+    command: ["uv", "run", "--frozen", "--no-dev", "python", "scripts/seed.py"]
     environment:
       - QDRANT_URL=http://localhost:6333
       - IMAGE_SERVICE_URL=http://localhost:8000

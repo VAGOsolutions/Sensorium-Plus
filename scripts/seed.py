@@ -1,7 +1,7 @@
 """One-shot seeding for a fresh stack (docker-compose.acer.yml): RAG documents into Qdrant
 and the bundled exhibit images into the image service. Skips whatever is already there.
 
-Usage (from the project root): python -m scripts.seed
+Usage (from the project root): python scripts/seed.py
 """
 import os
 import sys
@@ -11,8 +11,8 @@ from pathlib import Path
 import httpx
 from qdrant_client import QdrantClient
 
-# load_documents imports its helpers (document_parsers, text_chunker) as top-level modules
-sys.path.insert(0, str(Path(__file__).parent))
+# Run as a plain script, not `-m scripts.seed`: load_documents (and scripts/__init__.py, which
+# imports it) only works with scripts/ itself on sys.path, which running the file directly gives.
 from load_documents import DocumentLoader
 
 QDRANT_URL = os.environ["QDRANT_URL"]
