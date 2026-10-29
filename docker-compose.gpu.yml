@@ -1,15 +1,18 @@
-# Whole stack, LLM included, inside a concierge dev session on vago-acer (RTX 3070 Ti Laptop, 8 GB).
+# Whole stack, LLM and TTS included, inside a concierge dev session on one GPU (RTX 4090, 24 GB).
 #
 # Usage, from the repo root in the session's terminal:
-#   bash scripts/acer_up.sh      # installs compose, builds both images, starts everything
+#   bash scripts/gpu_up.sh       # installs compose, builds the images, starts everything
 #
 # Shaped by the dev container's fenced docker access (guide_dev_container_isolation.md):
 # - The socket proxy runs NETWORKS=0 / VOLUMES=0, so no compose networks or named volumes.
 #   Every service joins qdrant's network namespace and they talk over localhost instead.
-# - OPA only allows bind mounts under the session's workspace, so all state is in ./.acer/.
+# - OPA only allows bind mounts under the session's workspace, so all state is in ./.stack/.
 # - The dev-session label lets concierge remove these containers when the session ends;
 #   without it they'd keep the GPU and keep the box from suspending.
-# - Only the LLM gets the GPU. Whisper, embeddings and CLIP stay on the CPU.
+# - The LLM and TTS share the GPU. Whisper, embeddings and CLIP stay on the CPU.
+#
+# VRAM budget: vLLM takes 65% (~15.6 GB: 14B AWQ weights + KV cache), Qwen3-TTS 1.7B in
+# bf16 needs ~6 GB of the rest.
 
 services:
   qdrant:
@@ -18,21 +21,42 @@ services:
     ports:
       - "127.0.0.1:8888:8888"  # backend; loopback only, browse it via code-server: /proxy/8888/static/index.html
     volumes:
-      - ./.acer/qdrant:/qdrant/storage
+      - ./.stack/qdrant:/qdrant/storage
     labels: ["dev-session=${RUN_NAME:-}"]
     restart: unless-stopped
 
   llm:
     image: vllm/vllm-openai:v0.31.0
     network_mode: service:qdrant
-    # ponytail: 4B stand-in for the production 27B, sized for 8 GB VRAM
+    # 14B stand-in for the production 27B, leaving room on the card for the TTS
     command: >
-      Qwen/Qwen3-4B-AWQ --served-model-name llm --port 8001
-      --max-model-len 8192 --gpu-memory-utilization 0.85
+      Qwen/Qwen3-14B-AWQ --served-model-name llm --port 8001
+      --max-model-len 16384 --gpu-memory-utilization 0.65
       --enable-auto-tool-choice --tool-call-parser hermes
     shm_size: 2gb              # --ipc=host is denied on these nodes
     volumes:
-      - ./.acer/cache:/root/.cache
+      - ./.stack/cache:/root/.cache
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    labels: ["dev-session=${RUN_NAME:-}"]
+    restart: unless-stopped
+
+  tts:
+    image: sensorium-tts-service
+    pull_policy: never         # built by scripts/gpu_up.sh; compose can't build without buildx
+    network_mode: service:qdrant
+    environment:
+      - TTS_MODEL=Qwen/Qwen3-TTS-12Hz-1.7B-Base
+      - TTS_LANGUAGE=german
+      - TTS_DEFAULT_VOICE=${TTS_VOICE:-placeholder}
+    volumes:
+      - ./.stack/cache:/root/.cache
+      - ./tts_service/voices:/app/voices:ro
     deploy:
       resources:
         reservations:
@@ -45,7 +69,7 @@ services:
 
   backend:
     image: sensorium-backend
-    pull_policy: never         # built by scripts/acer_up.sh; compose can't build without buildx
+    pull_policy: never
     network_mode: service:qdrant
     env_file:
       - path: .env
@@ -55,13 +79,17 @@ services:
       - IMAGE_SERVICE_URL=http://localhost:8000
       - LLM_API_URL=http://localhost:8001
       - MODEL_NAME=llm
+      - TTS_BACKEND=remote
+      - TTS_API_URL=http://localhost:8002
+      - TTS_MODEL=qwen3-tts
+      - TTS_DEFAULT_VOICE=${TTS_VOICE:-placeholder}
       - HOST=0.0.0.0
       - PORT=8888
       - SENSORIUM_DB_PATH=/app/db/sensorium.db
     volumes:
-      - ./.acer/cache:/app/.cache
-      - ./.acer/db:/app/db
-      - ./.acer/logs:/app/logs
+      - ./.stack/cache:/app/.cache
+      - ./.stack/db:/app/db
+      - ./.stack/logs:/app/logs
     depends_on: [qdrant]
     labels: ["dev-session=${RUN_NAME:-}"]
     restart: unless-stopped
@@ -76,9 +104,9 @@ services:
     environment:
       - QDRANT_URL=http://localhost:6333
     volumes:
-      - ./.acer/cache:/root/.cache
+      - ./.stack/cache:/root/.cache
       - ./image_service/images:/app/images
-      - ./.acer/image-logs:/app/logs
+      - ./.stack/image-logs:/app/logs
     depends_on: [qdrant]
     labels: ["dev-session=${RUN_NAME:-}"]
     restart: unless-stopped
@@ -93,7 +121,7 @@ services:
       - QDRANT_URL=http://localhost:6333
       - IMAGE_SERVICE_URL=http://localhost:8000
     volumes:
-      - ./.acer/cache:/app/.cache
+      - ./.stack/cache:/app/.cache
       - ./image_service/images:/seed-images:ro
     depends_on: [qdrant, image_service]
     labels: ["dev-session=${RUN_NAME:-}"]

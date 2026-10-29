@@ -1,4 +1,4 @@
-"""One-shot seeding for a fresh stack (docker-compose.acer.yml): RAG documents into Qdrant
+"""One-shot seeding for a fresh stack (docker-compose.gpu.yml): RAG documents into Qdrant
 and the bundled exhibit images into the image service. Skips whatever is already there.
 
 Usage (from the project root): python scripts/seed.py
