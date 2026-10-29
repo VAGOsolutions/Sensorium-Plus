@@ -101,3 +101,5 @@ sensorium.db
 
 # Build artifacts
 *.egg-info/
+# Stack state for docker-compose.acer.yml (models, Qdrant, DB)
+.acer/

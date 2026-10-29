@@ -936,7 +936,8 @@
   </div><!-- /tabServices -->
 
   <script>
-    const API = '';  // Same origin
+    // Same origin; keeps a path prefix like code-server's /proxy/8888/ ('' when served at root)
+    const API = location.pathname.replace(/\/static\/.*$/, '');
     const chatContainer = document.getElementById('chatContainer');
     const emptyState = document.getElementById('emptyState');
     const micBtn = document.getElementById('micBtn');
