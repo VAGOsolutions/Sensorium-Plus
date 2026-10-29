@@ -5,6 +5,45 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Whole stack on one GPU box** — `docker-compose.gpu.yml` runs Qdrant, a
+  vLLM server, the TTS service, backend, image service and a one-shot `seed`,
+  so nothing is external. Sized for 24 GB of VRAM: Qwen3-14B-AWQ at 65%
+  (16K context) as a stand-in for the production 27B, Qwen3-TTS in the rest.
+  All state lives under `./.stack/`. See `DEPLOY.md`.
+- **Self-hosted TTS** — `tts_service/` serves Qwen3-TTS-12Hz-1.7B-Base behind
+  the OpenAI-style `/v1/audio/speech` that `TTS_BACKEND=remote` already
+  speaks, so the backend needs no code change. Base clones voices: each one
+  is a reference clip `voices/<id>.wav` plus its transcript `<id>.txt`,
+  picked with `TTS_DEFAULT_VOICE`. The bundled `placeholder` voice is an
+  English sample until a German recording replaces it.
+- `scripts/download_models.py` pre-fetches every model the stack loads into
+  the shared HF cache, so no service downloads on first start.
+- **Ready-made vector database** — the collections ship in
+  `qdrant_snapshots/` as Qdrant snapshots, exported with
+  `scripts/qdrant_snapshot.py`. `seed` restores them on first start instead
+  of spending ~6 minutes re-embedding everything. See
+  `docs/vector-database.md`.
+- `scripts/seed.py` fills each empty collection on start: from its snapshot
+  if there is one, otherwise from `data/` and the bundled exhibit images.
+
+### Changed
+
+- `docker-compose.acer.yml` / `scripts/acer_up.sh` renamed to
+  `docker-compose.gpu.yml` / `scripts/gpu_up.sh`; state moved from `./.acer/`
+  to `./.stack/`.
+
+### Fixed
+
+- edge-tts, the local TTS default, now gets HTTP 403 from Microsoft. The GPU
+  stack uses the self-hosted TTS instead; the plain `docker-compose.yml` is
+  still affected.
+- `.dockerignore` still excluded `.acer/` after the rename, so a backend build
+  sent the 16 GB model cache in `.stack/` to the daemon as build context.
+
 ## [3.5.0] — 2026-09-23
 
 ### Added
