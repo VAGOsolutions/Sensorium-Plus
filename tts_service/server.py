@@ -1,0 +1,134 @@
+"""
+OpenAI-compatible TTS server around Qwen3-TTS Base (voice cloning).
+
+The backend's RemoteTTSClient talks to this exactly like any other speech endpoint:
+  POST /v1/audio/speech         {model, input, voice, response_format} -> audio bytes
+  GET  /v1/audio/speech/voices  available voice ids
+  GET  /v1/models               liveness probe used by the backend's health dashboard
+
+Base has no preset speakers: every voice is a reference clip in VOICES_DIR, as
+<id>.wav plus <id>.txt holding its exact transcript. Without a .txt the voice is
+cloned from the speaker embedding alone (x-vector mode), which sounds less close.
+Clone prompts are built once at startup, so a request only pays for generation.
+"""
+
+import asyncio
+import io
+import logging
+import os
+import subprocess
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import soundfile as sf
+import torch
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import Response
+from huggingface_hub import snapshot_download
+from pydantic import BaseModel
+from qwen_tts import Qwen3TTSModel
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("tts_service")
+
+MODEL_ID = os.getenv("TTS_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-Base")
+LANGUAGE = os.getenv("TTS_LANGUAGE", "german")
+DEVICE = os.getenv("TTS_DEVICE", "cuda:0")
+VOICES_DIR = Path(os.getenv("VOICES_DIR", "/app/voices"))
+# Requests naming an unknown voice (e.g. the backend's edge-tts defaults) get this one.
+DEFAULT_VOICE = os.getenv("TTS_DEFAULT_VOICE", "")
+
+MEDIA_TYPES = {"mp3": "audio/mpeg", "wav": "audio/wav"}
+
+
+class SpeechRequest(BaseModel):
+    input: str
+    voice: str = ""
+    model: str = ""
+    response_format: str = "mp3"
+
+
+def load_voices(model: Qwen3TTSModel) -> dict:
+    voices = {}
+    for wav in sorted(VOICES_DIR.glob("*.wav")):
+        txt = wav.with_suffix(".txt")
+        ref_text = txt.read_text(encoding="utf-8").strip() if txt.exists() else None
+        voices[wav.stem] = model.create_voice_clone_prompt(
+            ref_audio=str(wav),
+            ref_text=ref_text,
+            x_vector_only_mode=ref_text is None,
+        )
+        logger.info(f"Voice '{wav.stem}' loaded ({'ICL' if ref_text else 'x-vector only'})")
+    return voices
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Resolve to a local snapshot first: with HF_HUB_OFFLINE=1 this is a cache lookup,
+    # and a local path keeps qwen-tts from fetching speech_tokenizer/ from the hub again.
+    path = snapshot_download(MODEL_ID)
+    logger.info(f"Loading {MODEL_ID} on {DEVICE}")
+    model = Qwen3TTSModel.from_pretrained(
+        path, device_map=DEVICE, dtype=torch.bfloat16, attn_implementation="sdpa"
+    )
+    voices = load_voices(model)
+    if not voices:
+        raise RuntimeError(f"No reference voices in {VOICES_DIR} (expected <id>.wav + <id>.txt)")
+    default = DEFAULT_VOICE if DEFAULT_VOICE in voices else next(iter(voices))
+
+    app.state.model = model
+    app.state.voices = voices
+    app.state.default_voice = default
+    # One GPU, one generation at a time; the rest queue here instead of fighting for VRAM.
+    app.state.lock = asyncio.Lock()
+    logger.info(f"Ready: voices={list(voices)}, default={default}, language={LANGUAGE}")
+    yield
+
+
+app = FastAPI(title="Qwen3-TTS Service", lifespan=lifespan)
+
+
+def encode(wav, sr: int, fmt: str) -> bytes:
+    buf = io.BytesIO()
+    sf.write(buf, wav, sr, format="WAV")
+    if fmt == "wav":
+        return buf.getvalue()
+    proc = subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-f", "wav", "-i", "pipe:0", "-f", "mp3", "-b:a", "128k", "pipe:1"],
+        input=buf.getvalue(), capture_output=True, check=True,
+    )
+    return proc.stdout
+
+
+@app.post("/v1/audio/speech")
+async def speech(req: SpeechRequest):
+    if not req.input.strip():
+        raise HTTPException(status_code=400, detail="input is empty")
+    fmt = req.response_format.lower()
+    if fmt not in MEDIA_TYPES:
+        raise HTTPException(status_code=400, detail=f"response_format must be one of {list(MEDIA_TYPES)}")
+
+    voice = req.voice if req.voice in app.state.voices else app.state.default_voice
+    if req.voice and voice != req.voice:
+        logger.info(f"Unknown voice '{req.voice}', using '{voice}'")
+
+    async with app.state.lock:
+        wavs, sr = await asyncio.to_thread(
+            app.state.model.generate_voice_clone,
+            text=req.input,
+            language=LANGUAGE,
+            voice_clone_prompt=app.state.voices[voice],
+        )
+    audio = await asyncio.to_thread(encode, wavs[0], sr, fmt)
+    logger.info(f"Synthesized {len(req.input)} chars with '{voice}' -> {len(audio)} bytes {fmt}")
+    return Response(content=audio, media_type=MEDIA_TYPES[fmt])
+
+
+@app.get("/v1/audio/speech/voices")
+async def list_voices():
+    return {"voices": list(app.state.voices), "default": app.state.default_voice}
+
+
+@app.get("/v1/models")
+async def models():
+    return {"object": "list", "data": [{"id": MODEL_ID, "object": "model"}]}
