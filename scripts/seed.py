@@ -11,7 +11,9 @@ from pathlib import Path
 import httpx
 from qdrant_client import QdrantClient
 
-from scripts.load_documents import DocumentLoader
+# load_documents imports its helpers (document_parsers, text_chunker) as top-level modules
+sys.path.insert(0, str(Path(__file__).parent))
+from load_documents import DocumentLoader
 
 QDRANT_URL = os.environ["QDRANT_URL"]
 IMAGE_SERVICE_URL = os.environ["IMAGE_SERVICE_URL"]
