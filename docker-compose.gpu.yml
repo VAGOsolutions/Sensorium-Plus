@@ -111,7 +111,8 @@ services:
     labels: ["dev-session=${RUN_NAME:-}"]
     restart: unless-stopped
 
-  # Post-create: loads data/ into Qdrant and indexes the bundled exhibit images, once.
+  # Post-create: fills an empty vector database, from the snapshots in ./qdrant_snapshots/ if
+  # present, otherwise by embedding data/ and the bundled exhibit images. Exits at once if full.
   seed:
     image: sensorium-backend
     pull_policy: never
@@ -122,6 +123,7 @@ services:
       - IMAGE_SERVICE_URL=http://localhost:8000
     volumes:
       - ./.stack/cache:/app/.cache
+      - ./qdrant_snapshots:/snapshots:ro
       - ./image_service/images:/seed-images:ro
     depends_on: [qdrant, image_service]
     labels: ["dev-session=${RUN_NAME:-}"]

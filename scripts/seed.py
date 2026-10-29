@@ -1,5 +1,9 @@
-"""One-shot seeding for a fresh stack (docker-compose.gpu.yml): RAG documents into Qdrant
-and the bundled exhibit images into the image service. Skips whatever is already there.
+"""One-shot seeding for a fresh stack (docker-compose.gpu.yml): fills the vector database, skipping
+whatever is already there.
+
+A collection with a snapshot in SEED_SNAPSHOTS (<collection>.snapshot, see qdrant_snapshot.py) is
+restored from it. Anything still missing is built from source: RAG documents into Qdrant and the
+bundled exhibit images into the image service, which takes minutes of CPU embedding.
 
 Usage (from the project root): python scripts/seed.py
 """
@@ -14,10 +18,12 @@ from qdrant_client import QdrantClient
 # Run as a plain script, not `-m scripts.seed`: load_documents (and scripts/__init__.py, which
 # imports it) only works with scripts/ itself on sys.path, which running the file directly gives.
 from load_documents import DocumentLoader
+from qdrant_snapshot import COLLECTIONS, restore_collection
 
 QDRANT_URL = os.environ["QDRANT_URL"]
 IMAGE_SERVICE_URL = os.environ["IMAGE_SERVICE_URL"]
 IMAGES = Path(os.getenv("SEED_IMAGES", "/seed-images"))
+SNAPSHOTS = Path(os.getenv("SEED_SNAPSHOTS", "/snapshots"))
 
 
 def wait_for(url: str, timeout_s: int = 1200) -> httpx.Response:
@@ -36,6 +42,11 @@ def wait_for(url: str, timeout_s: int = 1200) -> httpx.Response:
 
 
 wait_for(f"{QDRANT_URL}/readyz")
+for name in COLLECTIONS:
+    snapshot = SNAPSHOTS / f"{name}.snapshot"
+    if snapshot.exists():
+        restore_collection(name, snapshot)
+
 if QdrantClient(url=QDRANT_URL).collection_exists("museum_text"):
     print("seed: museum_text already loaded")
 elif not DocumentLoader().run():

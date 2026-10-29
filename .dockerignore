@@ -15,4 +15,6 @@ sensorium.db
 image_service/
 docs/
 tests/
-.acer/
+.stack/
+qdrant_snapshots/
+tts_service/
