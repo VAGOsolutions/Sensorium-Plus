@@ -20,7 +20,9 @@ import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import wave
 import soundfile as sf
+import numpy as np
 import torch
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
@@ -89,13 +91,24 @@ app = FastAPI(title="Qwen3-TTS Service", lifespan=lifespan)
 
 
 def encode(wav, sr: int, fmt: str) -> bytes:
+    wav_np = np.asarray(wav, dtype=np.float32)
+    wav_np = np.clip(wav_np, -1.0, 1.0)
+    pcm_16 = (wav_np * 32767.0).astype(np.int16)
+
     buf = io.BytesIO()
-    sf.write(buf, wav, sr, format="WAV")
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)       # Mono
+        wf.setsampwidth(2)       # 16-bit PCM
+        wf.setframerate(sr)      # Sample rate (24000)
+        wf.writeframes(pcm_16.tobytes())
+
+    wav_bytes = buf.getvalue()
     if fmt == "wav":
-        return buf.getvalue()
+        return wav_bytes
+
     proc = subprocess.run(
         ["ffmpeg", "-loglevel", "error", "-f", "wav", "-i", "pipe:0", "-f", "mp3", "-b:a", "128k", "pipe:1"],
-        input=buf.getvalue(), capture_output=True, check=True,
+        input=wav_bytes, capture_output=True, check=True,
     )
     return proc.stdout
 
