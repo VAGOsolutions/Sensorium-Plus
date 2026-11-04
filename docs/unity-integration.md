@@ -1,47 +1,20 @@
 # Sensorium+ Backend — Unity Integration Guide
 
-> **Backend version:** `3.5.0` (branch `feat/rag-qdrant-migration`).
-> **Last updated:** 2026-09-23.
+> **Backend version:** `3.5.0`, all-local GPU deployment on the `sensorium` machine.
+> **Last updated:** 2026-11-04.
 
 ---
 
-## 0. Running the backend locally
+## 0. Where the backend runs
 
-**Prerequisites:** Docker. Nothing else — Python and every model dependency
-live inside the containers.
+**Production / exhibition machine (`sensorium`):** the backend runs there with everything
+local, including the chat LLM and TTS (see `DEPLOY.md`). Unity runs on the same machine
+and reaches the backend at **`http://localhost:8888`**.
 
-```bash
-cp env.example .env      # working values, nothing to fill in
-docker compose up -d
-```
+Keep the base URL configurable, not hard-coded. Unity on `sensorium` renders on the RTX 4090,
+which the backend shares, leaving ~19 GB of VRAM free. The LLM is on the other card.
 
-Embeddings and speech-to-text run inside the backend process and CLIP image
-search in its own container, so none of those leave your machine. The chat
-LLM is the one exception: it is a 27B model that needs a GPU these containers
-do not have, so it is called over the network and `env.example` ships the
-endpoint and key for it.
-
-That's the whole stack — three containers on one network:
-
-| Container                   | Port | Role                                     |
-| --------------------------- | ---- | ---------------------------------------- |
-| `sensorium-backend`       | 8888 | the API Unity talks to                   |
-| `qdrant`                  | 6333 | vector store (text RAG + image vectors)  |
-| `sensorium-image-service` | 8000 | CLIP image search, called by the backend |
-
-The first build takes several minutes (it installs PyTorch); later starts are
-seconds. `sensorium-image-service` loads CLIP weights on boot, so it needs
-~30s after the container is up before it answers.
-
-Data is kept in Docker volumes and survives `docker compose down`.
-
-```bash
-docker compose logs -f backend    # follow API logs
-docker compose restart backend    # after an .env change
-docker compose down               # stop (volumes survive)
-```
-
-### Verify it came up
+### Verify it is up
 
 ```bash
 curl http://localhost:8888/health
@@ -54,19 +27,19 @@ Two more views, both browser-only:
   per-model health dashboard, useful for telling "backend is broken" apart from
   "my request is malformed".
 
-## 1. What's new (TL;DR)
+### Voices: one voice for now
 
-| Area                                          | What's new                                                                            | Action for Unity                                                                                             |
-| --------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| **Conversation history**                | Backend now persists chat history per`session_id` in SQLite.                        | Generate a UUID once per visitor, send it with every chat request.                                           |
-| **STT / TTS split**                     | New stand-alone endpoints`POST /speech/transcribe` and `POST /speech/synthesize`. | Finer control than the all-in-one`/chat/voice`.                                                            |
-| **Exhibit image lookup (tool calling)** | The LLM autonomously decides when to fetch an exhibit image.                          | Add a "show image card" UI hook. No extra request needed.                                                    |
-| **Audience profiles**                   | Backend ships four profiles:`children`, `students`, `adults`, `experts`.      | Map the visitor's age (collected at welcome screen) to a profile and send it once when creating the session. |
-| **Health endpoint**                     | `GET /health` now reports image-service status too.                                 | Use it at app start-up to detect a misconfigured backend.                                                    |
+The TTS currently has **one voice, `default_voice`**, and every audience profile
+(`children`, `students`, `adults`, `experts`) uses it. Choosing the voice by profile is
+still pending. Until then:
 
----
+- Keep sending `audience` as usual. It still adapts the wording of answers, just not the
+  voice.
+- Don't send `voice`, `rate` or `volume` to `/speech/synthesize`. The TTS ignores them.
+  A `voice` you send is echoed back in the response, but the audio still uses
+  `default_voice`.
 
-## 2. Endpoint cheat sheet
+## 1. Endpoint cheat sheet
 
 | Endpoint               | Method           | Purpose                                     | Uses`session_id`? |
 | ---------------------- | ---------------- | ------------------------------------------- | ------------------- |
@@ -83,7 +56,7 @@ For the detailed endpoints schema run the backend and open `http://<host>:8888/d
 
 ---
 
-## 3. Sessions & conversation history
+## 2. Sessions & conversation history
 
 ### Before
 
@@ -112,7 +85,7 @@ Visitor leaves / "Restart conversation" button
         └── generate a new UUID, old history stays in DB but is unused
 ```
 
-## 4. Image rendering (LLM tool calling)
+## 3. Image rendering (LLM tool calling)
 
 The LLM can now decide on its own when to fetch a museum exhibit image.
 **Unity does not need to call any image endpoint.** Just listen for image
@@ -151,9 +124,9 @@ line as JSON once you've received a complete `\n\n` boundary.
 
 ---
 
-## 5. Endpoint examples (request + response)
+## 4. Endpoint examples (request + response)
 
-### 5.1 `GET /health`
+### 4.1 `GET /health`
 
 Use at start-up to confirm every subsystem is reachable.
 
@@ -179,9 +152,9 @@ curl http://<host>:8888/health
     "GET  /demo"
   ],
   "llm": {
-    "provider": "litellm",
-    "endpoint": "https://<llm-host>",
-    "model": "hf-co-unsloth-qwen3-8-27b-gguf-ud-q4-k-xl-128k",
+    "provider": "vllm",
+    "endpoint": "http://llm:8001",
+    "model": "llm",
     "ready": true
   },
   "rag": {
@@ -195,11 +168,12 @@ curl http://<host>:8888/health
     "tts_enabled": true,
     "stt_language": "de",
     "tts_voices": {
-      "children": "de-DE-AmalaNeural",
-      "students": "de-DE-KatjaNeural",
-      "adults":   "de-DE-ConradNeural",
-      "experts":  "de-DE-KillianNeural"
-    }
+      "children": "default_voice",
+      "students": "default_voice",
+      "adults":   "default_voice",
+      "experts":  "default_voice"
+    },
+    "tts_available_voices": ["default_voice"]
   },
   "image_service": {
     "configured": true,
@@ -212,11 +186,12 @@ curl http://<host>:8888/health
 ```
 
 If `image_service.reachable` is `false`, chat still works but image
-events will not appear.
+events will not appear. `speech.tts_voices` is the voice each audience actually gets;
+`tts_available_voices` lists what the TTS can speak.
 
 ---
 
-### 5.2 `POST /session/create`  (optional)
+### 4.2 `POST /session/create`  (optional)
 
 **Request** — `application/x-www-form-urlencoded`
 
@@ -241,7 +216,7 @@ curl -X POST http://<host>:8888/session/create \
 
 ---
 
-### 5.3 `POST /chat/voice`
+### 4.3 `POST /chat/voice`
 
 **Request** — `multipart/form-data`
 
@@ -263,7 +238,7 @@ curl -X POST http://<host>:8888/chat/voice \
   "response_text": "Willkommen im Museum! Hier finden Sie verschiedene Exponate ...",
   "audio_base64": "SUQzBAAAAAAA...",
   "audio_format": "mp3",
-  "tts_voice": "de-DE-ConradNeural",
+  "tts_voice": "default_voice",
   "images": []
 }
 ```
@@ -277,7 +252,7 @@ curl -X POST http://<host>:8888/chat/voice \
   "response_text": "Der Rhino-Roboter ist ein Industrieroboter ...",
   "audio_base64": "SUQzBAAAAAAA...",
   "audio_format": "mp3",
-  "tts_voice": "de-DE-ConradNeural",
+  "tts_voice": "default_voice",
   "images": [
     {
       "filename": "rhino_robot.jpg",
@@ -296,12 +271,12 @@ curl -X POST http://<host>:8888/chat/voice \
 | ------- | ------------------------------------------------------------- | ---------------------------------- |
 | `400` | `{"detail": "Empty audio file"}`                            | Uploaded`audio` field is empty   |
 | `400` | `{"detail": "Could not recognize any speech in the audio"}` | STT returned empty text            |
-| `503` | `{"detail": "Speech service not available"}`                | Whisper / edge-tts not initialized |
+| `503` | `{"detail": "Speech service not available"}`                | STT / TTS not initialized          |
 | `500` | `{"detail": "Chat generation failed: ..."}`                 | LLM call failed                    |
 
 ---
 
-### 5.4 `POST /chat/stream`  (Server-Sent Events)
+### 4.4 `POST /chat/stream`  (Server-Sent Events)
 
 **Request** — `application/json`
 
@@ -361,7 +336,7 @@ data: {"error": "RunPod request timeout: ...", "error_type": "runpod_timeout"}
 
 ---
 
-### 5.5 `POST /speech/transcribe`  (STT only)
+### 4.5 `POST /speech/transcribe`  (STT only)
 
 **Request** — `multipart/form-data`
 
@@ -397,7 +372,7 @@ curl -X POST http://<host>:8888/speech/transcribe \
 
 ---
 
-### 5.6 `POST /speech/synthesize`  (TTS only)
+### 4.6 `POST /speech/synthesize`  (TTS only)
 
 **Request** — `application/json`
 
@@ -406,17 +381,12 @@ curl -X POST http://<host>:8888/speech/synthesize \
   -H "Content-Type: application/json" \
   -d '{
     "text": "Hallo! Willkommen im Museum.",
-    "audience": "adults",
-    "rate": "+0%",
-    "volume": "+0%"
+    "audience": "adults"
   }'
 ```
 
-Optional fields:
-
-- `voice` — override the auto-selected voice (e.g. `"de-DE-KatjaNeural"`).
-- `rate`  — speech rate, e.g. `"+10%"` faster, `"-20%"` slower.
-- `volume` — same syntax as `rate`.
+Send only `text` (and optionally `audience`). `voice`, `rate` and `volume` are accepted
+but have no effect for now; see [Voices: one voice for now](#voices-one-voice-for-now).
 
 **Response — 200 OK**
 
@@ -424,7 +394,8 @@ Optional fields:
 {
   "audio_base64": "SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4...",
   "audio_format": "mp3",
-  "voice": "de-DE-ConradNeural"
+  "voice": "default_voice",
+  "text_length": 28
 }
 ```
 
@@ -433,7 +404,7 @@ Optional fields:
 | Status  | Body                                           | Meaning                         |
 | ------- | ---------------------------------------------- | ------------------------------- |
 | `400` | `{"detail": "Text cannot be empty"}`         | `text` is empty or whitespace |
-| `500` | `{"detail": "Synthesis failed: ..."}`        | edge-tts request failed         |
+| `500` | `{"detail": "Synthesis failed: ..."}`        | TTS request failed              |
 | `503` | `{"detail": "Speech service not available"}` | TTS not initialized             |
 
 ---

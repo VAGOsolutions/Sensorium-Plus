@@ -32,6 +32,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Production GPU machine** — `docker-compose.gpu.yml` now targets the
+  two-GPU `sensorium` machine, which also runs the Unity frontend. The LLM is
+  Qwen3.8-27B (`cyankiwi/Qwen3.8-27B-AWQ-INT4`, text only) alone on the
+  headless RTX 3090 at 96%. The TTS shares the display RTX 4090 with the
+  desktop and Unity, leaving ~19 GB free there. Tool calls use the
+  `qwen3_coder` parser.
+- The services now use compose's default network and reach each other by
+  service name (`http://llm:8001`). The one-shot `seed` service is gone: the
+  vector database stays in `.stack/qdrant` on the machine. Before, they all shared `qdrant`'s
+  network namespace, a workaround for the old dev container, where
+  recreating `qdrant` recreated everything. The backend port is published
+  on loopback only, for Unity on the same machine. No `.env` is read, so `env.example`'s external LLM
+  and RunPod settings can't leak in. Every service runs with
+  `HF_HUB_OFFLINE=1`. Leftover dev-session labels are gone, and
+  `scripts/gpu_up.sh` no longer installs its own compose.
+- `/health/models` reports `location` from each endpoint's host:
+  loopback and compose service names count as `local`. Before, every HTTP
+  service was `remote`, including the vLLM and TTS on the same machine.
+- `GET /health` `speech.tts_voices` maps each audience to the voice it actually gets
+  (`default_voice` for all of them with the self-hosted TTS) instead of the
+  edge-tts table. New `speech.tts_available_voices` lists the TTS service's
+  voices. Voice choice by audience is still pending.
 - `docker-compose.acer.yml` / `scripts/acer_up.sh` renamed to
   `docker-compose.gpu.yml` / `scripts/gpu_up.sh`; state moved from `./.acer/`
   to `./.stack/`.

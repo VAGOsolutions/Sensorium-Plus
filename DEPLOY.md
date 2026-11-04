@@ -1,148 +1,95 @@
-# Deploying Sensorium to a GPU machine
+# Deploying Sensorium on the GPU machine
 
-This guide sets up the whole backend on one Linux machine with an NVIDIA GPU, with nothing
-external: the chat LLM, TTS, STT, embeddings, image search and the vector database all run
-locally. It uses `docker-compose.gpu.yml`.
+This guide sets up the whole backend on the production machine `sensorium`. The chat LLM,
+TTS, STT, embeddings, image search and the vector database all run locally on it, with no
+external services. The Unity frontend can run on the same machine and talk to the backend
+over `localhost`. The stack is defined in `docker-compose.gpu.yml`.
 
-If you only need the API and are fine calling an external LLM, the plain `docker-compose.yml`
-described in `README.md` is simpler and needs no GPU.
 
 ## What runs
 
-| Service         | Image                          | Port | Runs on | Does                                         |
-| --------------- | ------------------------------ | ---- | ------- | -------------------------------------------- |
-| `qdrant`        | `qdrant/qdrant:v1.12.4`        | 6333 | CPU     | Vector database (`museum_text`, `clip`)      |
-| `llm`           | `vllm/vllm-openai:v0.31.0`     | 8001 | GPU     | Chat LLM, Qwen3-14B-AWQ, served as `llm`     |
-| `tts`           | `sensorium-tts-service`        | 8002 | GPU     | Qwen3-TTS-12Hz-1.7B-Base, voice cloning      |
-| `backend`       | `sensorium-backend`            | 8888 | CPU     | The API clients talk to; STT and embeddings  |
-| `image_service` | `sensorium-image-service`      | 8000 | CPU     | CLIP image search                            |
-| `seed`          | `sensorium-backend`            | —    | CPU     | Fills an empty Qdrant on start, then exits   |
+| Service         | Image                       | Port | Runs on         | Does                                        |
+| --------------- | --------------------------- | ---- | --------------- | ------------------------------------------- |
+| `qdrant`        | `qdrant/qdrant:v1.12.4`     | 6333 | CPU             | Vector database (`museum_text`, `clip`)     |
+| `llm`           | `vllm/vllm-openai:v0.31.0`  | 8001 | GPU 1 (3090)    | Chat LLM, Qwen3.8-27B (AWQ INT4), served as `llm` |
+| `tts`           | `sensorium-tts-service`     | 8002 | GPU 0 (4090)    | Qwen3-TTS-12Hz-1.7B-Base, voice cloning     |
+| `backend`       | `sensorium-backend`         | 8888 | CPU             | The API clients talk to; STT and embeddings |
+| `image_service` | `sensorium-image-service`   | 8000 | CPU             | CLIP image search                           |
 
-All services share the `qdrant` container's network namespace and talk over `localhost`. Only
-the backend port (8888) is published. All state is under `./.stack/` in the repo checkout:
+The services share compose's default network (`sensorium_default`) and reach each other by
+service name, e.g. the backend calls `http://llm:8001`. Each one restarts on its own.
+Only the backend port (8888) is published, on loopback only. Production is this machine
+alone: Unity can run here and reaches the backend at `http://localhost:8888`.
+
+The demo UI is at `/static/index.html` and the API schema at `/docs`. 
+
+All state lives under `./.stack/` in the repo checkout and survives `down` and rebuilds:
 
 ```
-.stack/cache/huggingface   model weights, shared by every service (~16 GB)
+.stack/cache/huggingface   model weights, shared by every service (~27 GB)
+.stack/cache/vllm          vLLM's torch.compile cache (makes restarts faster)
 .stack/qdrant              vector database
 .stack/db                  SQLite chat history
 .stack/logs                backend logs
 ```
 
-The vector database ships with the repo, as Qdrant snapshots in `qdrant_snapshots/`. The
-first start loads them automatically.
+## GPU layout
 
-## 1. Requirements
+| Card | Used by | VRAM |
+| --- | --- | --- |
+| GPU 1, 3090 | vLLM, alone | ~23 of 24 GB: 18.4 GiB weights, ~3.7 GiB KV cache (~46k tokens) |
+| GPU 0, 4090 | TTS, the desktop, Unity | TTS ~5 GB, desktop ~0.1 GB, **~19 GB left for Unity** |
 
-Tested on an RTX 4090 (24 GB), driver 595.71, 32 cores, 62 GB RAM.
+The LLM sits on the 3090 because the card it runs on is practically full. Unity renders on
+the card that drives the display, the 4090, so the 4090 needs free room for Unity. The two
+cards are close in decode speed: the LLM measured 46.5 tokens/s on the 4090 and 43.8 tokens/s
+on the 3090.
 
-- **GPU**: NVIDIA, **24 GB VRAM**. The stack uses about 19.5 GB: vLLM takes 65% of the card
-  (~15.6 GB) and the TTS about 4.6 GB. For other card sizes, see [Tuning for other
-  GPUs](#tuning-for-other-gpus).
-- **Driver**: new enough for CUDA 13.0, which the vLLM image requires (driver 580 or newer).
-  Check with `nvidia-smi`.
-- **Docker** with the **compose v2 plugin** and the **NVIDIA Container Toolkit**. Check that
-  containers can see the GPU:
+Keep everything else off GPU 1. If vLLM can't get its 96% at startup it fails to start.
+
+## 1. Prerequisites
+
+- **NVIDIA driver** 580 or newer (the vLLM image needs CUDA 13.0). Check with `nvidia-smi`.
+- **Docker** with the compose plugin. The machine runs Docker 29.9 and Compose v5.5.
+  The `sensorium` user is in the `docker` group.
+- **NVIDIA Container Toolkit** (installed), so containers can use the GPUs. Check that
+  containers see both cards:
   ```bash
-  docker run --rm --gpus all ubuntu nvidia-smi
+  docker run --rm --gpus all ubuntu nvidia-smi -L
   ```
-- **Disk**:
-  - About **60 GB** under Docker's data directory (usually `/var/lib/docker`) for the images:
-    vLLM 32 GB, backend 12 GB, TTS 11 GB, image service 2 GB. A build needs extra space
-    while it runs; leave 15 GB or more spare on top.
-  - About **20 GB** wherever the repo is checked out, for `.stack/`.
+- **Python 3 with [uv](https://docs.astral.sh/uv/)** on the host, to download the models.
+- **Disk**: about 75 GB of images under `/var/lib/docker`, 27 GB of models, and room for
+  builds. Check with `df -h / <repo dir>`.
+- **Network** on first setup only, to pull images, Python packages and models (~100 GB).
+  After that the stack runs offline.
 
-  Docker's data directory is often on the root partition even when a larger data disk is
-  mounted elsewhere. Check both with `df -h / <repo dir>`.
-- **RAM**: 32 GB or more.
-- **Network** on first setup, to pull images, Python packages and models (about 75 GB in
-  total). After that the stack runs without it. Python 3 with
-  [uv](https://docs.astral.sh/uv/) is used to download the models.
+## 2. Start
 
-## 2. Get the code
+From the repo folder, run:
 
 ```bash
-git clone https://github.com/Chenyue-vago/sensorium.git
-cd sensorium
-git checkout feat/vago-cluster
+cd /home/sensorium/backend/sensorium
+bash scripts/gpu_up.sh
 ```
 
-No `.env` is needed: `docker-compose.gpu.yml` sets everything the stack uses. Don't copy
-`env.example` to `.env` here, because its LLM proxy key and RunPod URLs are for the external
-setup.
+That's all. It builds, downloads what's missing and starts everything. Run it again after a
+`git pull`, or any time you want to make sure everything is up.
 
-## 3. Build the images
-
-Compose can't build these images (they use `pull_policy: never`), so build them with plain
-`docker build`:
+The backend is ready about 1–2 minutes later. Check it with [3. Verify](#3-verify). If the
+LLM is still down after 5 minutes, restart it once:
 
 ```bash
-docker build -t sensorium-backend .
-docker build -t sensorium-image-service image_service
-docker build -t sensorium-tts-service tts_service
+docker compose -f docker-compose.gpu.yml restart llm
 ```
 
-The first build installs PyTorch and CUDA libraries and takes 10–20 minutes. The vLLM and
-Qdrant images are pulled automatically on first `up`.
-
-## 4. Download the models
-
-```bash
-uv run --no-project --with huggingface_hub --with hf_xet python scripts/download_models.py
-```
-
-This downloads into `.stack/cache/huggingface` (~16 GB):
-
-| Model                                               | Used by                  | Size    |
-| --------------------------------------------------- | ------------------------ | ------- |
-| Qwen/Qwen3-14B-AWQ                                  | `llm`                    | 10.0 GB |
-| Qwen/Qwen3-TTS-12Hz-1.7B-Base                       | `tts`                    | 4.5 GB  |
-| Qwen/Qwen3-Embedding-0.6B                           | `backend` (RAG)          | 1.2 GB  |
-| sentence-transformers/clip-ViT-B-32                 | `image_service`          | 0.6 GB  |
-| sentence-transformers/clip-ViT-B-32-multilingual-v1 | `image_service`          | 0.5 GB  |
-| Systran/faster-whisper-base                         | `backend` (STT)          | 0.15 GB |
-
-Without this step the services download the models themselves on first start, which works but
-makes the first start slow and harder to follow.
-
-## 5. Open the port to clients
-
-The compose file publishes the backend on loopback only (`127.0.0.1:8888`), because it was
-written for a dev session behind a proxy. For Unity clients on the network to reach it, edit
-the `ports` entry of the `qdrant` service in `docker-compose.gpu.yml`:
-
-```yaml
-    ports:
-      - "8888:8888"
-```
-
-## 6. Start
-
-```bash
-docker compose -f docker-compose.gpu.yml up -d
-docker compose -f docker-compose.gpu.yml logs -f seed llm tts
-```
-
-On a first start:
-
-- `tts` loads in under a minute and logs `Ready: voices=[...]`.
-- `llm` takes 1–2 minutes (model load, then `torch.compile` and CUDA graph capture) and logs
-  `Application startup complete`.
-- `seed` loads the vector database and exits with code 0 within seconds:
-  ```
-  imported museum_text <- /snapshots/museum_text.snapshot (1617 points)
-  imported clip <- /snapshots/clip.snapshot (5 points)
-  ```
-  On later starts it finds the data there and prints `skipped ...: collection already has
-  data`.
-
-## 7. Verify
+## 3. Verify
 
 ```bash
 curl -s localhost:8888/health/models
 ```
 
-All five models should report `"status": "up"`: `llm`, `embedding`, `stt`, `tts`, `clip`.
-Then try a chat and a TTS request:
+All five models should report `"status": "up"` and `"location": "local"`: `llm`,
+`embedding`, `stt`, `tts` and `clip`. Then try a chat and a TTS request:
 
 ```bash
 curl -N localhost:8888/chat/stream -H 'Content-Type: application/json' \
@@ -152,8 +99,9 @@ curl -s localhost:8888/speech/synthesize -H 'Content-Type: application/json' \
   -d '{"text":"Herzlich willkommen im Museum."}' | head -c 200
 ```
 
-On the test machine the chat answered in about 1 second and the TTS took about 4 seconds for a
-short sentence. The demo page is at `http://<host>:8888/static/index.html`.
+Measured on this machine: a short chat answer streams in about 2 seconds, longer ones run
+at ~44 tokens/s, a tool call takes ~0.7 seconds, and TTS takes about 4 seconds for a short
+sentence.
 
 ## Operating it
 
@@ -164,24 +112,25 @@ docker compose -f docker-compose.gpu.yml restart backend   # restart one service
 docker compose -f docker-compose.gpu.yml down              # stop; .stack/ is kept
 ```
 
-## Machines without internet (not yet tested)
+- **Reboots**: Docker is enabled at boot and every service has `restart: unless-stopped`,
+  so the stack comes back by itself.
+- **Updating**: `git pull`, then `bash scripts/gpu_up.sh`. Backend code is baked into the
+  image, so a code change needs a rebuild, not just a restart.
+- **Changing a model**: add it to `scripts/download_models.py`, run that script, then
+  change the service. With `HF_HUB_OFFLINE=1` the services never download anything.
+- **Changing the voice**: put `<id>.wav` and its transcript `<id>.txt` in
+  `tts_service/voices/`, then start with `TTS_VOICE=<id>`.
 
-The setup above downloads during steps 3–4. For a machine with no network, prepare everything
-on a connected machine and copy it over. The images and `.stack/` work as-is, but this flow
-has not been run end to end yet:
+## Tuning the LLM
 
-1. On the connected machine, after steps 3–4:
-   ```bash
-   docker save sensorium-backend sensorium-image-service sensorium-tts-service \
-     vllm/vllm-openai:v0.31.0 qdrant/qdrant:v1.12.4 | gzip > sensorium-images.tar.gz
-   tar czf sensorium-models.tar.gz .stack/cache
-   ```
-2. On the target machine, with the repo checked out at the same commit:
-   ```bash
-   docker load < sensorium-images.tar.gz
-   tar xzf sensorium-models.tar.gz
-   ```
-   Then continue from step 5.
-3. Every service needs `HF_HUB_OFFLINE=1`; otherwise libraries try to reach the Hugging Face
-   hub and hang on retries. `docker-compose.gpu.yml` does not set it yet; add it to the
-   `environment` of `llm`, `tts`, `backend`, `image_service` and `seed` before starting.
+The vLLM flags are in the `llm` service's `command`:
+
+- `--gpu-memory-utilization 0.96`: the card fraction vLLM takes. At 0.92 it failed to
+  start. Don't go higher; the CUDA context needs the rest.
+- `--max-model-len 16384`: longest request (prompt + answer). Lower it if vLLM can't fit
+  its KV cache.
+- `--max-num-seqs 8`: concurrent requests. The KV cache covers about 2.8 full-length
+  requests at once; shorter ones share it, so 8 short chats run in parallel fine.
+- `--tool-call-parser qwen3_coder` and `--reasoning-parser qwen3`, per the vLLM recipe for
+  Qwen3.8. The older `hermes` parser doesn't match this model's tool-call format. The
+  backend turns thinking off per request (`enable_thinking: false`).
