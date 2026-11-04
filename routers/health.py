@@ -40,6 +40,23 @@ def _redact(url: Optional[str]) -> Optional[str]:
         return url
 
 
+def _location(url: Optional[str]) -> str:
+    """Where an HTTP-served model runs, judged by its URL's host.
+
+    Loopback addresses and single-label hosts (compose service names such as
+    ``image_service``) are on this machine: "local". Anything else is "remote".
+    """
+    if not url:
+        return "unknown"
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except Exception:
+        return "remote"
+    if host in ("localhost", "::1") or host.startswith("127.") or (host and "." not in host and ":" not in host):
+        return "local"
+    return "remote"
+
+
 def _result(name: str, provider: str, location: str, endpoint: Optional[str],
             status: str, latency_ms: Optional[float], detail: str = "") -> dict:
     """One model's health.
@@ -72,11 +89,11 @@ async def _probe_llm(state) -> dict:
             r = await client.get(f"{url.rstrip('/')}/v1/models", headers=headers)
         ms = (time.perf_counter() - start) * 1000
         if r.status_code == 200:
-            return _result("llm", provider, "remote", url, "up", ms, f"model={state.model_name}")
-        return _result("llm", provider, "remote", url, "down", ms, f"HTTP {r.status_code}")
+            return _result("llm", provider, _location(url), url, "up", ms, f"model={state.model_name}")
+        return _result("llm", provider, _location(url), url, "down", ms, f"HTTP {r.status_code}")
     except Exception as e:
         ms = (time.perf_counter() - start) * 1000
-        return _result("llm", provider, "remote", url, "down", ms, type(e).__name__)
+        return _result("llm", provider, _location(url), url, "down", ms, type(e).__name__)
 
 
 async def _probe_embedding(state) -> dict:
@@ -123,11 +140,11 @@ async def _probe_embedding(state) -> dict:
             )
         ms = (time.perf_counter() - start) * 1000
         if r.status_code == 200:
-            return _result("embedding", backend, "remote", url, "up", ms, f"model={model}")
-        return _result("embedding", backend, "remote", url, "down", ms, f"HTTP {r.status_code}")
+            return _result("embedding", backend, _location(url), url, "up", ms, f"model={model}")
+        return _result("embedding", backend, _location(url), url, "down", ms, f"HTTP {r.status_code}")
     except Exception as e:
         ms = (time.perf_counter() - start) * 1000
-        return _result("embedding", backend, "remote", url, "down", ms, type(e).__name__)
+        return _result("embedding", backend, _location(url), url, "down", ms, type(e).__name__)
 
 
 async def _probe_stt(state) -> dict:
@@ -145,10 +162,10 @@ async def _probe_stt(state) -> dict:
                 r = await c.get(f"{url}/v1/models", headers=client._headers())
             ms = (time.perf_counter() - start) * 1000
             status = "up" if r.status_code < 500 and r.status_code != 404 else "down"
-            return _result("stt", "openai-compatible", "remote", url, status, ms, f"HTTP {r.status_code}")
+            return _result("stt", "openai-compatible", _location(url), url, status, ms, f"HTTP {r.status_code}")
         except Exception as e:
             ms = (time.perf_counter() - start) * 1000
-            return _result("stt", "openai-compatible", "remote", url, "down", ms, type(e).__name__)
+            return _result("stt", "openai-compatible", _location(url), url, "down", ms, type(e).__name__)
     # local faster-whisper: healthy iff the model object is loaded in-process
     loaded = getattr(svc, "whisper_model", None) is not None
     return _result("stt", "faster-whisper", "local", None, "up" if loaded else "down", None,
@@ -169,10 +186,10 @@ async def _probe_tts(state) -> dict:
                 r = await c.get(f"{url}/v1/models", headers=client._headers())
             ms = (time.perf_counter() - start) * 1000
             status = "up" if r.status_code < 500 and r.status_code != 404 else "down"
-            return _result("tts", "openai-compatible", "remote", url, status, ms, f"HTTP {r.status_code}")
+            return _result("tts", "openai-compatible", _location(url), url, status, ms, f"HTTP {r.status_code}")
         except Exception as e:
             ms = (time.perf_counter() - start) * 1000
-            return _result("tts", "openai-compatible", "remote", url, "down", ms, type(e).__name__)
+            return _result("tts", "openai-compatible", _location(url), url, "down", ms, type(e).__name__)
     # local edge-tts is a Microsoft cloud service, not an in-process model.
     return _result("tts", "edge-tts", "cloud", None, "up", None, "edge-tts (Microsoft cloud)")
 
@@ -193,10 +210,10 @@ async def _probe_runpod_stt(state) -> Optional[dict]:
             r = await client.get(f"{base}/v1/models", headers=headers)
         ms = (time.perf_counter() - start) * 1000
         status = "up" if (r.status_code < 500 and r.status_code != 404) else "down"
-        return _result("runpod-stt", "runpod", "remote", url, status, ms, f"HTTP {r.status_code}")
+        return _result("runpod-stt", "runpod", _location(url), url, status, ms, f"HTTP {r.status_code}")
     except Exception as e:
         ms = (time.perf_counter() - start) * 1000
-        return _result("runpod-stt", "runpod", "remote", url, "down", ms, type(e).__name__)
+        return _result("runpod-stt", "runpod", _location(url), url, "down", ms, type(e).__name__)
 
 
 async def _probe_runpod_tts(state) -> Optional[dict]:
@@ -222,12 +239,12 @@ async def _probe_runpod_tts(state) -> Optional[dict]:
                     detail = f"{len(voices)} voices"
             except Exception:
                 pass
-            return _result("runpod-tts", "runpod", "remote", url, "up", ms, detail)
+            return _result("runpod-tts", "runpod", _location(url), url, "up", ms, detail)
         status = "up" if (r.status_code < 500 and r.status_code != 404) else "down"
-        return _result("runpod-tts", "runpod", "remote", url, status, ms, f"HTTP {r.status_code}")
+        return _result("runpod-tts", "runpod", _location(url), url, status, ms, f"HTTP {r.status_code}")
     except Exception as e:
         ms = (time.perf_counter() - start) * 1000
-        return _result("runpod-tts", "runpod", "remote", url, "down", ms, type(e).__name__)
+        return _result("runpod-tts", "runpod", _location(url), url, "down", ms, type(e).__name__)
 
 
 async def _probe_clip(state) -> dict:
@@ -241,11 +258,11 @@ async def _probe_clip(state) -> dict:
         ms = (time.perf_counter() - start) * 1000
         if r.status_code == 200:
             indexed = r.json().get("indexed_images")
-            return _result("clip", "image-service", "local", url, "up", ms, f"indexed_images={indexed}")
-        return _result("clip", "image-service", "local", url, "down", ms, f"HTTP {r.status_code}")
+            return _result("clip", "image-service", _location(url), url, "up", ms, f"indexed_images={indexed}")
+        return _result("clip", "image-service", _location(url), url, "down", ms, f"HTTP {r.status_code}")
     except Exception as e:
         ms = (time.perf_counter() - start) * 1000
-        return _result("clip", "image-service", "local", url, "down", ms, type(e).__name__)
+        return _result("clip", "image-service", _location(url), url, "down", ms, type(e).__name__)
 
 
 @router.get("/")
@@ -286,7 +303,13 @@ async def health(request: Request):
     }
     if state.speech_service is not None:
         speech_info["stt_language"] = state.speech_service.default_language
-        speech_info["tts_voices"] = state.speech_service.DEFAULT_VOICES
+        svc = state.speech_service
+        # The voice each audience actually gets, not the edge-tts table: with
+        # TTS_DEFAULT_VOICE set (the self-hosted TTS), every audience uses it.
+        speech_info["tts_voices"] = {a: svc.get_voice_for_audience(a) for a in svc.DEFAULT_VOICES}
+        client = getattr(svc, "tts_client", None)
+        if getattr(svc, "tts_backend", "local") == "remote" and client is not None:
+            speech_info["tts_available_voices"] = await client.list_voices()
 
     image_info: Dict[str, Any] = {
         "configured": bool(state.image_service_url),
