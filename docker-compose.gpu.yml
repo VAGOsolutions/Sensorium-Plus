@@ -1,39 +1,46 @@
-# Whole stack, LLM and TTS included, inside a concierge dev session on one GPU (RTX 4090, 24 GB).
+# Whole Sensorium backend on the production GPU machine: chat LLM, TTS, STT, embeddings,
+# image search and the vector database, all local. See DEPLOY.md.
 #
-# Usage, from the repo root in the session's terminal:
-#   bash scripts/gpu_up.sh       # installs compose, builds the images, starts everything
+#   docker compose -f docker-compose.gpu.yml up -d
 #
-# Shaped by the dev container's fenced docker access (guide_dev_container_isolation.md):
-# - The socket proxy runs NETWORKS=0 / VOLUMES=0, so no compose networks or named volumes.
-#   Every service joins qdrant's network namespace and they talk over localhost instead.
-# - OPA only allows bind mounts under the session's workspace, so all state is in ./.stack/.
-# - The dev-session label lets concierge remove these containers when the session ends;
-#   without it they'd keep the GPU and keep the box from suspending.
-# - The LLM and TTS share the GPU. Whisper, embeddings and CLIP stay on the CPU.
+# GPU layout (two 24 GB cards; the Unity frontend runs on the same machine):
+# - GPU 1, RTX 3090, no display: the LLM, alone. vLLM takes 96% of the card.
+# - GPU 0, RTX 4090, drives the desktop: the TTS (~5 GB), the desktop and Unity's rendering
+#   share the rest. Whisper, embeddings and CLIP run on the CPU.
 #
-# VRAM budget: vLLM takes 65% (~15.6 GB: 14B AWQ weights + KV cache), Qwen3-TTS 1.7B in
-# bf16 needs ~6 GB of the rest.
+# VRAM budget for the LLM: the Qwen3.8-27B AWQ checkpoint is 21 GB, but with
+# --language-model-only (skips the 0.9 GB vision encoder) and no speculative decoding (skips
+# the 0.85 GB MTP head) vLLM loads 18.4 GiB of weights. At 96% that leaves ~3.6 GiB of KV
+# cache (~45k tokens, ~2.8 concurrent 16k requests). 0.92 was too low (startup fails).
+# If vLLM fails to start, lower --max-model-len or --max-num-seqs.
+#
+# The services share compose's default network and reach each other by service name
+# (http://llm:8001); each restarts on its own. Only the backend port (8888) is published,
+# on loopback. All state is under ./.stack/.
+#
+# HF_HUB_OFFLINE=1: models come from ./.stack/cache only (fill it with
+# scripts/download_models.py), so a restart never waits on the network.
 
 services:
   qdrant:
     image: qdrant/qdrant:v1.12.4
-    network_mode: bridge       # owns the shared namespace, so it publishes every port
-    ports:
-      - "127.0.0.1:8888:8888"  # backend; loopback only, browse it via code-server: /proxy/8888/static/index.html
     volumes:
       - ./.stack/qdrant:/qdrant/storage
-    labels: ["dev-session=${RUN_NAME:-}"]
     restart: unless-stopped
 
   llm:
     image: vllm/vllm-openai:v0.31.0
-    network_mode: service:qdrant
-    # 14B stand-in for the production 27B, leaving room on the card for the TTS
+    # Third-party INT4 quant; Qwen has no official INT4 of 3.8 yet. Text only, so the
+    # vision encoder is not loaded. Parsers per the vLLM Qwen3.8 recipe.
     command: >
-      Qwen/Qwen3-14B-AWQ --served-model-name llm --port 8001
-      --max-model-len 16384 --gpu-memory-utilization 0.65
-      --enable-auto-tool-choice --tool-call-parser hermes
-    shm_size: 2gb              # --ipc=host is denied on these nodes
+      cyankiwi/Qwen3.8-27B-AWQ-INT4 --served-model-name llm --port 8001
+      --language-model-only
+      --max-model-len 16384 --max-num-seqs 8 --gpu-memory-utilization 0.96
+      --enable-auto-tool-choice --tool-call-parser qwen3_coder
+      --reasoning-parser qwen3
+    environment:
+      - HF_HUB_OFFLINE=1
+    shm_size: 2gb
     volumes:
       - ./.stack/cache:/root/.cache
     deploy:
@@ -41,19 +48,18 @@ services:
         reservations:
           devices:
             - driver: nvidia
-              count: all
+              device_ids: ["1"]       # RTX 3090, headless
               capabilities: [gpu]
-    labels: ["dev-session=${RUN_NAME:-}"]
     restart: unless-stopped
 
   tts:
     image: sensorium-tts-service
-    pull_policy: never         # built by scripts/gpu_up.sh; compose can't build without buildx
-    network_mode: service:qdrant
+    pull_policy: never         # built with plain `docker build`, see DEPLOY.md
     environment:
       - TTS_MODEL=Qwen/Qwen3-TTS-12Hz-1.7B-Base
       - TTS_LANGUAGE=german
-      - TTS_DEFAULT_VOICE=${TTS_VOICE:-placeholder}
+      - TTS_DEFAULT_VOICE=${TTS_VOICE:-default_voice}
+      - HF_HUB_OFFLINE=1
     volumes:
       - ./.stack/cache:/root/.cache
       - ./tts_service/voices:/app/voices:ro
@@ -62,69 +68,49 @@ services:
         reservations:
           devices:
             - driver: nvidia
-              count: all
+              device_ids: ["0"]       # RTX 4090, shared with the desktop and Unity
               capabilities: [gpu]
-    labels: ["dev-session=${RUN_NAME:-}"]
     restart: unless-stopped
 
   backend:
     image: sensorium-backend
     pull_policy: never
-    network_mode: service:qdrant
-    env_file:
-      - path: .env
-        required: false
+    ports:
+      - "127.0.0.1:8888:8888"  # for Unity and browsers on this machine
+      # Loopback only, on purpose: production is this machine alone, and the API has no auth.
+      # Don't bind an IP that may be missing at boot: the binding would fail and keep the
+      # backend down.
+    # No env_file: env.example is for the external-LLM setup, and its LLM key and RunPod
+    # URLs would leak into this stack. Everything is set here.
     environment:
-      - QDRANT_URL=http://localhost:6333
-      - IMAGE_SERVICE_URL=http://localhost:8000
-      - LLM_API_URL=http://localhost:8001
+      - QDRANT_URL=http://qdrant:6333
+      - IMAGE_SERVICE_URL=http://image_service:8000
+      - LLM_API_URL=http://llm:8001
       - MODEL_NAME=llm
       - TTS_BACKEND=remote
-      - TTS_API_URL=http://localhost:8002
+      - TTS_API_URL=http://tts:8002
       - TTS_MODEL=qwen3-tts
-      - TTS_DEFAULT_VOICE=${TTS_VOICE:-placeholder}
+      - TTS_DEFAULT_VOICE=${TTS_VOICE:-default_voice}
       - HOST=0.0.0.0
       - PORT=8888
       - SENSORIUM_DB_PATH=/app/db/sensorium.db
+      - HF_HUB_OFFLINE=1
     volumes:
       - ./.stack/cache:/app/.cache
       - ./.stack/db:/app/db
       - ./.stack/logs:/app/logs
     depends_on: [qdrant]
-    labels: ["dev-session=${RUN_NAME:-}"]
     restart: unless-stopped
 
   image_service:
     image: sensorium-image-service
     pull_policy: never
-    network_mode: service:qdrant
-    env_file:
-      - path: ./image_service/.env
-        required: false
     environment:
-      - QDRANT_URL=http://localhost:6333
+      - QDRANT_URL=http://qdrant:6333
+      - HF_HUB_OFFLINE=1
     volumes:
       - ./.stack/cache:/root/.cache
       - ./image_service/images:/app/images
       - ./.stack/image-logs:/app/logs
     depends_on: [qdrant]
-    labels: ["dev-session=${RUN_NAME:-}"]
     restart: unless-stopped
-
-  # Post-create: fills an empty vector database, from the snapshots in ./qdrant_snapshots/ if
-  # present, otherwise by embedding data/ and the bundled exhibit images. Exits at once if full.
-  seed:
-    image: sensorium-backend
-    pull_policy: never
-    network_mode: service:qdrant
-    command: ["uv", "run", "--frozen", "--no-dev", "python", "scripts/seed.py"]
-    environment:
-      - QDRANT_URL=http://localhost:6333
-      - IMAGE_SERVICE_URL=http://localhost:8000
-    volumes:
-      - ./.stack/cache:/app/.cache
-      - ./qdrant_snapshots:/snapshots:ro
-      - ./image_service/images:/seed-images:ro
-    depends_on: [qdrant, image_service]
-    labels: ["dev-session=${RUN_NAME:-}"]
-    restart: "no"

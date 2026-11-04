@@ -12,7 +12,7 @@ from pathlib import Path
 from huggingface_hub import snapshot_download
 
 MODELS = [
-    "Qwen/Qwen3-14B-AWQ",                                    # llm (vLLM)
+    "cyankiwi/Qwen3.8-27B-AWQ-INT4",                         # llm (vLLM)
     "Qwen/Qwen3-TTS-12Hz-1.7B-Base",                         # tts
     "Qwen/Qwen3-Embedding-0.6B",                             # backend: RAG embeddings
     "Systran/faster-whisper-base",                           # backend: STT (WHISPER_MODEL=base)
