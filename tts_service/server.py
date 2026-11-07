@@ -38,7 +38,7 @@ LANGUAGE = os.getenv("TTS_LANGUAGE", "german")
 DEVICE = os.getenv("TTS_DEVICE", "cuda:0")
 VOICES_DIR = Path(os.getenv("VOICES_DIR", "/app/voices"))
 # Requests naming an unknown voice (e.g. the backend's edge-tts defaults) get this one.
-DEFAULT_VOICE = os.getenv("TTS_DEFAULT_VOICE", "")
+DEFAULT_VOICE = os.getenv("TTS_DEFAULT_VOICE", "children_voice")
 
 MEDIA_TYPES = {"mp3": "audio/mpeg", "wav": "audio/wav"}
 
