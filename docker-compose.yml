@@ -23,6 +23,8 @@ services:
       - backend_data:/app/.cache
       - sensorium_db:/app/db
       - ./logs:/app/logs
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       qdrant:
         condition: service_started
@@ -46,14 +48,17 @@ services:
     build: ./image_service
     container_name: sensorium-image-service
     ports:
-      - "8000:8000"
+      - "8001:8000"
     environment:
       - QDRANT_URL=http://qdrant:6333
     env_file:
       - ./image_service/.env
     volumes:
+      - image_service_cache:/root/.cache
       - ./image_service/images:/app/images
       - ./image_service/logs:/app/logs
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       qdrant:
         condition: service_started
@@ -65,6 +70,7 @@ volumes:
   qdrant_storage:
   backend_data:
   sensorium_db:
+  image_service_cache:
 
 networks:
   sensorium_net:
