@@ -14,6 +14,24 @@ _NO_NATIVE_TOOLS_URLS: set[str] = set()
 
 _JSON_OBJECT_RE = re.compile(r"\{[^{}]*\}", re.DOTALL)
 
+# Fast pre-filter: only spend an LLM routing call when the user either asks for
+# a visual/photo or mentions a known museum exhibit. Saves 1-2s on greetings,
+# follow-ups, personal chatter, and off-topic questions.
+_IMAGE_INTENT_PREFILTER_RE = re.compile(
+    r"\b("
+    r"bild|bilder|foto|fotos|photo|photos|picture|pictures|abbildung|ansicht|"
+    r"zeig\w*|aussieh\w*|aussehen|schau\w*|"
+    r"rhino|robot\w*|synchrotron|beschleuniger|accelerator|teilchen|ameca|"
+    r"exponat\w*|ausstellungsst\w*"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def should_check_image_intent(user_text: str) -> bool:
+    """Return True if user_text could plausibly benefit from an exhibit image."""
+    return bool(user_text and _IMAGE_INTENT_PREFILTER_RE.search(user_text))
+
 
 def llm_headers(app_state) -> dict:
     """Bearer header when the LLM endpoint is a proxy that needs one."""
@@ -69,11 +87,14 @@ async def _detect_image_intent_json_fallback(
         '{"query": null}'
     )
 
+    use_qwen_nothink = "qwen" in (app_state.model_name or "").lower()
+    user_content = f"/nothink {user_text}" if use_qwen_nothink else user_text
+
     payload = {
         "model": app_state.model_name,
         "messages": [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"/nothink {user_text}"},
+            {"role": "user", "content": user_content},
         ],
         "stream": False,
         "temperature": 0.0,
@@ -142,6 +163,10 @@ async def detect_image_intent(
     """
     base_url = (app_state.llm_api_url or "").rstrip("/")
     if not base_url:
+        return None
+
+    if not should_check_image_intent(user_text):
+        logger.info(f"Skipping image-intent LLM call (pre-filter) for: '{user_text[:80]}'")
         return None
 
     if base_url in _NO_NATIVE_TOOLS_URLS:
@@ -286,18 +311,19 @@ async def execute_image_search(
     if description or keywords:
         context_parts = []
         if description:
-            context_parts.append(f"description: {description}")
+            context_parts.append(f"Beschreibung: {description}")
         if keywords:
-            context_parts.append(f"keywords: {', '.join(keywords)}")
+            context_parts.append(f"Stichwörter: {', '.join(keywords)}")
         context_for_llm = (
-            f"You are showing the visitor an image of a museum exhibit. "
-            f"Image metadata — {'; '.join(context_parts)}. "
-            f"Reference this exhibit naturally in your response (in the visitor's language)."
+            "WICHTIG: Die Museums-App zeigt dem Besucher gerade automatisch ein Foto des Exponats "
+            f"direkt auf dem Bildschirm an ({'; '.join(context_parts)}). "
+            "Behaupte NIEMALS, dass du keine Bilder zeigen kannst, sondern beziehe dich natürlich auf das angezeigte Bild."
         )
     else:
         context_for_llm = (
-            f"You are showing the visitor an image: {first.get('filename', 'unknown')}. "
-            f"Reference it naturally in your response."
+            "WICHTIG: Die Museums-App zeigt dem Besucher gerade automatisch ein Foto des Exponats "
+            f"({first.get('filename', 'Exponat')}) direkt auf dem Bildschirm an. "
+            "Behaupte NIEMALS, dass du keine Bilder zeigen kannst, sondern beziehe dich natürlich auf das angezeigte Bild."
         )
 
     logger.info(

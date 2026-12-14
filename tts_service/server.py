@@ -1,7 +1,11 @@
 """
 OpenAI-compatible TTS server around Qwen3-TTS Base (voice cloning).
 
-The backend's RemoteTTSClient talks to this exactly like any other speech endpoint:
+Supports two hardware-accelerated backends automatically behind the same API:
+  - MLX (`mlx-audio`, Apple Silicon macOS): ~0.28 RTF (~1.1s per sentence)
+  - PyTorch (`qwen-tts`, NVIDIA CUDA GPU / CPU fallback): ~0.4-0.8 RTF on GPU
+
+Endpoints (matching the backend's RemoteTTSClient):
   POST /v1/audio/speech         {model, input, voice, response_format} -> audio bytes
   GET  /v1/audio/speech/voices  available voice ids
   GET  /v1/models               liveness probe used by the backend's health dashboard
@@ -9,58 +13,39 @@ The backend's RemoteTTSClient talks to this exactly like any other speech endpoi
 Base has no preset speakers: every voice is a reference clip in VOICES_DIR, as
 <id>.wav plus <id>.txt holding its exact transcript. Without a .txt the voice is
 cloned from the speaker embedding alone (x-vector mode), which sounds less close.
-Clone prompts are built once at startup, so a request only pays for generation.
 """
 
 import asyncio
+import importlib.util
 import io
 import logging
 import os
+import platform
 import subprocess
+import time
+import wave
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-# Allow unsupported PyTorch MPS ops (e.g. certain audio/STFT kernels) to fall back
-# cleanly to CPU instead of crashing on Apple Silicon. Must be set before importing torch.
+# Allow unsupported PyTorch MPS ops to fall back cleanly if torch+mps is used.
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
-import wave
-import soundfile as sf
 import numpy as np
-import torch
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
-from huggingface_hub import snapshot_download
 from pydantic import BaseModel
-from qwen_tts import Qwen3TTSModel
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("tts_service")
 
-def _resolve_device() -> str:
-    requested = os.getenv("TTS_DEVICE", "auto").strip().lower()
-    if requested and requested != "auto":
+
+def _resolve_engine() -> str:
+    requested = os.getenv("TTS_ENGINE", "auto").strip().lower()
+    if requested in ("mlx", "torch"):
         return requested
-    if torch.cuda.is_available():
-        return "cuda:0"
-    if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-        return "mps"
-    return "cpu"
-
-
-def _resolve_dtype(device: str) -> torch.dtype:
-    mapping = {
-        "bfloat16": torch.bfloat16,
-        "bf16": torch.bfloat16,
-        "float16": torch.float16,
-        "fp16": torch.float16,
-        "float32": torch.float32,
-        "fp32": torch.float32,
-    }
-    requested = os.getenv("TTS_DTYPE", "").strip().lower()
-    if requested in mapping:
-        return mapping[requested]
-    return torch.bfloat16
+    if platform.system() == "Darwin" and importlib.util.find_spec("mlx_audio") is not None:
+        return "mlx"
+    return "torch"
 
 
 def _resolve_voices_dir() -> Path:
@@ -73,12 +58,15 @@ def _resolve_voices_dir() -> Path:
     return Path(__file__).resolve().parent / "voices"
 
 
-MODEL_ID = os.getenv("TTS_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-Base")
+ENGINE = _resolve_engine()
+DEFAULT_MODEL = (
+    "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-6bit"
+    if ENGINE == "mlx"
+    else "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+)
+MODEL_ID = os.getenv("TTS_MODEL", DEFAULT_MODEL)
 LANGUAGE = os.getenv("TTS_LANGUAGE", "german")
-DEVICE = _resolve_device()
-DTYPE = _resolve_dtype(DEVICE)
 VOICES_DIR = _resolve_voices_dir()
-# Requests naming an unknown voice get this one.
 DEFAULT_VOICE = os.getenv("TTS_DEFAULT_VOICE", "children_voice")
 
 # Map backend audience names and legacy edge-tts defaults to local voice files.
@@ -103,7 +91,100 @@ class SpeechRequest(BaseModel):
     response_format: str = "mp3"
 
 
-def load_voices(model: Qwen3TTSModel) -> dict:
+def _max_audio_tokens(text: str) -> int:
+    """Cap generated codec tokens proportionally to text length (12 Hz ≈ 12 tok/s)
+    so an occasional missed EOS token can never cause a 25-second runaway clip.
+    """
+    return max(96, min(768, int(len(text) * 1.8) + 64))
+
+
+# ── Engine loaders & synthesizers ───────────────────────────────────────────
+
+def _load_mlx_engine():
+    from mlx_audio.tts.utils import load_model
+
+    logger.info(f"Loading MLX TTS model: {MODEL_ID}")
+    model = load_model(MODEL_ID)
+
+    voices = {}
+    for wav in sorted(VOICES_DIR.glob("*.wav")):
+        txt = wav.with_suffix(".txt")
+        ref_text = txt.read_text(encoding="utf-8").strip() if txt.exists() else None
+        voices[wav.stem] = {"ref_audio": str(wav), "ref_text": ref_text}
+        logger.info(f"Voice '{wav.stem}' registered for MLX ({'ICL' if ref_text else 'x-vector'})")
+
+    if not voices:
+        raise RuntimeError(f"No reference voices in {VOICES_DIR} (expected <id>.wav + <id>.txt)")
+
+    default = DEFAULT_VOICE if DEFAULT_VOICE in voices else next(iter(voices))
+
+    # Warm up MLX Metal graphs once at startup so the first live visitor request
+    # runs at full speed (~0.28 RTF) instead of paying shader-compile latency.
+    t0 = time.perf_counter()
+    ref = voices[default]
+    _ = list(
+        model.generate(
+            text="Hallo.",
+            lang_code=LANGUAGE,
+            ref_audio=ref["ref_audio"],
+            ref_text=ref["ref_text"],
+            max_tokens=48,
+        )
+    )
+    logger.info(f"MLX warmup complete in {time.perf_counter() - t0:.2f}s")
+    return model, voices, default
+
+
+def _synthesize_mlx(model, voice_entry: dict, text: str) -> tuple[np.ndarray, int]:
+    results = list(
+        model.generate(
+            text=text,
+            lang_code=LANGUAGE,
+            ref_audio=voice_entry["ref_audio"],
+            ref_text=voice_entry["ref_text"],
+            max_tokens=_max_audio_tokens(text),
+        )
+    )
+    if not results:
+        raise RuntimeError("MLX TTS produced no audio chunks")
+    sr = int(results[0].sample_rate)
+    chunks = [np.asarray(r.audio, dtype=np.float32).reshape(-1) for r in results]
+    return (chunks[0] if len(chunks) == 1 else np.concatenate(chunks)), sr
+
+
+def _load_torch_engine():
+    import torch
+    from huggingface_hub import snapshot_download
+    from qwen_tts import Qwen3TTSModel
+
+    requested_device = os.getenv("TTS_DEVICE", "auto").strip().lower()
+    if requested_device and requested_device != "auto":
+        device = requested_device
+    elif torch.cuda.is_available():
+        device = "cuda:0"
+    elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        device = "mps"
+    else:
+        device = "cpu"
+
+    dtype_map = {
+        "bfloat16": torch.bfloat16,
+        "bf16": torch.bfloat16,
+        "float16": torch.float16,
+        "fp16": torch.float16,
+        "float32": torch.float32,
+        "fp32": torch.float32,
+    }
+    dtype = dtype_map.get(os.getenv("TTS_DTYPE", "").strip().lower(), torch.bfloat16)
+
+    # Resolve to a local snapshot first: with HF_HUB_OFFLINE=1 this is a cache lookup,
+    # and a local path keeps qwen-tts from fetching speech_tokenizer/ from the hub again.
+    path = snapshot_download(MODEL_ID)
+    logger.info(f"Loading PyTorch TTS model {MODEL_ID} on {device} (dtype={dtype})")
+    model = Qwen3TTSModel.from_pretrained(
+        path, device_map=device, dtype=dtype, attn_implementation="sdpa"
+    )
+
     voices = {}
     for wav in sorted(VOICES_DIR.glob("*.wav")):
         txt = wav.with_suffix(".txt")
@@ -114,29 +195,42 @@ def load_voices(model: Qwen3TTSModel) -> dict:
             x_vector_only_mode=ref_text is None,
         )
         logger.info(f"Voice '{wav.stem}' loaded ({'ICL' if ref_text else 'x-vector only'})")
-    return voices
+
+    if not voices:
+        raise RuntimeError(f"No reference voices in {VOICES_DIR} (expected <id>.wav + <id>.txt)")
+
+    default = DEFAULT_VOICE if DEFAULT_VOICE in voices else next(iter(voices))
+    return model, voices, default
+
+
+def _synthesize_torch(model, voice_entry, text: str) -> tuple[np.ndarray, int]:
+    wavs, sr = model.generate_voice_clone(
+        text=text,
+        language=LANGUAGE,
+        voice_clone_prompt=voice_entry,
+        non_streaming_mode=True,
+        max_new_tokens=_max_audio_tokens(text),
+    )
+    return np.asarray(wavs[0], dtype=np.float32), int(sr)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Resolve to a local snapshot first: with HF_HUB_OFFLINE=1 this is a cache lookup,
-    # and a local path keeps qwen-tts from fetching speech_tokenizer/ from the hub again.
-    path = snapshot_download(MODEL_ID)
-    logger.info(f"Loading {MODEL_ID} on {DEVICE} (dtype={DTYPE})")
-    model = Qwen3TTSModel.from_pretrained(
-        path, device_map=DEVICE, dtype=DTYPE, attn_implementation="sdpa"
-    )
-    voices = load_voices(model)
-    if not voices:
-        raise RuntimeError(f"No reference voices in {VOICES_DIR} (expected <id>.wav + <id>.txt)")
-    default = DEFAULT_VOICE if DEFAULT_VOICE in voices else next(iter(voices))
+    if ENGINE == "mlx":
+        model, voices, default = _load_mlx_engine()
+    else:
+        model, voices, default = _load_torch_engine()
 
+    app.state.engine = ENGINE
     app.state.model = model
     app.state.voices = voices
     app.state.default_voice = default
-    # One GPU, one generation at a time; the rest queue here instead of fighting for VRAM.
+    # One GPU, one generation at a time; concurrent requests queue cleanly.
     app.state.lock = asyncio.Lock()
-    logger.info(f"Ready: voices={list(voices)}, default={default}, language={LANGUAGE}")
+    logger.info(
+        f"Ready (engine={ENGINE}, model={MODEL_ID}, voices={list(voices)}, "
+        f"default={default}, language={LANGUAGE})"
+    )
     yield
 
 
@@ -179,15 +273,20 @@ async def speech(req: SpeechRequest):
     if req.voice and voice != req.voice:
         logger.info(f"Mapped voice '{req.voice}' -> '{voice}'")
 
+    t0 = time.perf_counter()
+    synth_fn = _synthesize_mlx if app.state.engine == "mlx" else _synthesize_torch
     async with app.state.lock:
-        wavs, sr = await asyncio.to_thread(
-            app.state.model.generate_voice_clone,
-            text=req.input,
-            language=LANGUAGE,
-            voice_clone_prompt=app.state.voices[voice],
+        wav, sr = await asyncio.to_thread(
+            synth_fn, app.state.model, app.state.voices[voice], req.input
         )
-    audio = await asyncio.to_thread(encode, wavs[0], sr, fmt)
-    logger.info(f"Synthesized {len(req.input)} chars with '{voice}' -> {len(audio)} bytes {fmt}")
+    audio = await asyncio.to_thread(encode, wav, sr, fmt)
+    wall = time.perf_counter() - t0
+    dur = len(wav) / sr if sr else 0.0
+    rtf = wall / dur if dur > 0 else 0.0
+    logger.info(
+        f"Synthesized {len(req.input)} chars with '{voice}' ({app.state.engine}) -> "
+        f"{len(audio)} bytes {fmt} ({dur:.2f}s audio in {wall:.2f}s, RTF={rtf:.2f})"
+    )
     return Response(content=audio, media_type=MEDIA_TYPES[fmt])
 
 

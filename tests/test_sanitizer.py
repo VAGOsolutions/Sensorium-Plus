@@ -1,6 +1,12 @@
 """Unit tests for streaming and non-streaming LLM output sanitization."""
 
-from services.utils import StreamSanitizer, clean_for_tts, sanitize_output, strip_tags
+from services.utils import (
+    StreamSanitizer,
+    clean_for_tts,
+    is_degenerate_thought_loop,
+    sanitize_output,
+    strip_tags,
+)
 
 
 def _run_stream(chunks: list[str]) -> str:
@@ -138,3 +144,16 @@ def test_combined_tag_and_markdown_streaming():
     expected = "Das Gesicht\nEs ist freundlich!"
     assert sanitize_output(text) == expected
     assert _run_stream(list(text)) == expected
+
+
+def test_strip_gemma_leading_thought_marker():
+    text = "thought\nHallo! Ich bin Pfiffikus."
+    assert sanitize_output(text) == "Hallo! Ich bin Pfiffikus."
+    assert _run_stream(list(text)) == "Hallo! Ich bin Pfiffikus."
+
+
+def test_detect_gemma_thought_loop():
+    assert is_degenerate_thought_loop("thought\nthought\nthought\n")
+    assert is_degenerate_thought_loop("thought")
+    assert not is_degenerate_thought_loop("Der Roboter nutzt Sensoren.")
+    assert not is_degenerate_thought_loop("I thought about the exhibit.")

@@ -69,8 +69,23 @@ _MD_LINK_PARTIAL_RE = re.compile(r"^!?\[[^\]]*(?:\](?:\([^)\n]*)?)?$")
 _MD_ITALIC_UNDER_RE = re.compile(r"^_([^_\n]+?)_(?![A-Za-z0-9_])")
 _MD_ITALIC_UNDER_PARTIAL_RE = re.compile(r"^_[^_\n]{0,120}$")
 
+# Leaked Gemma 4 thinking-channel marker ("thought\n") or degeneration loops.
+_THOUGHT_LOOP_RE = re.compile(r"(?:\bthought\b[\s\n]*){2,}", re.IGNORECASE)
+_LEADING_THOUGHT_RE = re.compile(r"^[ \t]*thought[ \t]*\r?\n+", re.IGNORECASE)
+_LEADING_THOUGHT_PARTIAL_RE = re.compile(r"^[ \t]*t(?:h(?:o(?:u(?:g(?:h(?:t[ \t]*\r?)?)?)?)?)?)?$", re.IGNORECASE)
+
 # Earliest character in a chunk that may start a tag, JSON tag, or Markdown construct.
 _TRIGGER_RE = re.compile(r"[<{*`~_!\[\n]")
+
+
+def is_degenerate_thought_loop(text: str) -> bool:
+    """Return True if an LLM response degenerated into Gemma's 'thought\\nthought...' loop."""
+    if not text or not text.strip():
+        return False
+    if _THOUGHT_LOOP_RE.search(text):
+        return True
+    cleaned = re.sub(r"\bthought\b", "", text, flags=re.IGNORECASE).strip()
+    return not cleaned
 
 
 def _could_be_json_tag_prefix(buf: str) -> bool:
@@ -173,6 +188,20 @@ class StreamSanitizer:
         out: list[str] = []
 
         while self._buf:
+            # Strip leaked Gemma 4 leading "thought\n" markers before any real text is emitted.
+            if not self._emitted_any:
+                m_th = _LEADING_THOUGHT_RE.match(self._buf)
+                if m_th:
+                    self._buf = self._buf[m_th.end():]
+                    self._just_stripped = True
+                    self._at_line_start = True
+                    continue
+                if not final and _LEADING_THOUGHT_PARTIAL_RE.match(self._buf):
+                    break
+                if final and self._buf.strip().lower() == "thought":
+                    self._buf = ""
+                    break
+
             if self._at_line_start:
                 # If a <tag> or JSON tag starts the line, strip it before checking line-start Markdown.
                 if not self._buf.startswith(("<", "{")):

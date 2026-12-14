@@ -1063,15 +1063,19 @@
       if (ind) ind.remove();
     }
 
-    // ── Audio playback ──────────────────────────
+    // ── Audio playback (single clip or ordered sentence queue) ──
     let currentAudio = null;
+    let audioQueue = [];
+    let isPlayingQueue = false;
 
     function showStopBtn(show) {
       stopAudioBtn.classList.toggle('visible', show);
     }
 
-    function playAudio(base64) {
-      stopAudio();
+    function _playNextInQueue() {
+      if (isPlayingQueue || audioQueue.length === 0) return;
+      const base64 = audioQueue.shift();
+      isPlayingQueue = true;
 
       const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
       const blob = new Blob([bytes], { type: 'audio/mpeg' });
@@ -1081,21 +1085,66 @@
       currentAudio.onended = () => {
         URL.revokeObjectURL(url);
         currentAudio = null;
-        showStopBtn(false);
+        isPlayingQueue = false;
+        if (audioQueue.length > 0) {
+          _playNextInQueue();
+        } else {
+          showStopBtn(false);
+        }
       };
       currentAudio.play().catch(err => {
         console.warn('Autoplay blocked:', err.message);
+        URL.revokeObjectURL(url);
+        currentAudio = null;
+        isPlayingQueue = false;
         showStopBtn(false);
       });
     }
 
+    function enqueueAudio(base64) {
+      if (!base64) return;
+      audioQueue.push(base64);
+      _playNextInQueue();
+    }
+
+    function playAudio(base64OrList) {
+      stopAudio();
+      if (Array.isArray(base64OrList)) {
+        for (const b64 of base64OrList) {
+          if (b64) audioQueue.push(b64);
+        }
+      } else if (base64OrList) {
+        audioQueue.push(base64OrList);
+      }
+      _playNextInQueue();
+    }
+
     function stopAudio() {
+      audioQueue = [];
+      isPlayingQueue = false;
       if (currentAudio) {
         currentAudio.pause();
         currentAudio.currentTime = 0;
         currentAudio = null;
       }
       showStopBtn(false);
+    }
+
+    function splitIntoSentences(text) {
+      // Split after sentence-ending punctuation (. ! ?) followed by whitespace,
+      // avoiding splits on tiny abbreviations (< 15 chars like "z. B." or "Dr.").
+      const sentences = [];
+      let rest = text.trim();
+      while (rest) {
+        const m = rest.match(/^([\s\S]{15,}?[.!?])(\s+)([\s\S]*)$/);
+        if (!m) {
+          sentences.push(rest);
+          break;
+        }
+        sentences.push(m[1].trim());
+        rest = m[3].trim();
+      }
+      return sentences.filter(Boolean);
     }
 
     stopAudioBtn.addEventListener('click', stopAudio);
@@ -1268,32 +1317,43 @@
           setPipelineStep('tts');
           setStatus('processing', 'Generiere Sprache...');
 
+          // Post-LLM sequential sentence synthesis: zero GPU contention with the LLM.
+          // Sentence 1 plays immediately once ready while Sentence 2 synthesizes during playback.
           try {
-            const ttsRes = await fetch(`${API}/speech/synthesize`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ text: fullResponse, audience }),
-            });
+            stopAudio();
+            const sentences = splitIntoSentences(fullResponse);
+            const playedClips = [];
+            let ttsVoice = '';
 
-            if (ttsRes.ok) {
+            for (const sentence of sentences) {
+              const ttsRes = await fetch(`${API}/speech/synthesize`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: sentence, audience }),
+              });
+              if (!ttsRes.ok) continue;
               const ttsData = await ttsRes.json();
               if (ttsData.audio_base64) {
-                const meta = document.createElement('div');
-                meta.className = 'message-meta';
-                meta.innerHTML = `<span>Stimme: ${ttsData.voice || '—'}</span>`;
-                msg.appendChild(meta);
-
-                const actions = document.createElement('div');
-                actions.className = 'message-actions';
-                const playBtn = document.createElement('button');
-                playBtn.className = 'btn-icon';
-                playBtn.innerHTML = '&#9654;&nbsp;Abspielen';
-                playBtn.onclick = () => playAudio(ttsData.audio_base64);
-                actions.appendChild(playBtn);
-                msg.appendChild(actions);
-
-                playAudio(ttsData.audio_base64);
+                if (!ttsVoice && ttsData.voice) ttsVoice = ttsData.voice;
+                playedClips.push(ttsData.audio_base64);
+                enqueueAudio(ttsData.audio_base64);
               }
+            }
+
+            if (playedClips.length > 0) {
+              const meta = document.createElement('div');
+              meta.className = 'message-meta';
+              meta.innerHTML = `<span>Stimme: ${ttsVoice || '—'}</span>`;
+              msg.appendChild(meta);
+
+              const actions = document.createElement('div');
+              actions.className = 'message-actions';
+              const playBtn = document.createElement('button');
+              playBtn.className = 'btn-icon';
+              playBtn.innerHTML = '&#9654;&nbsp;Abspielen';
+              playBtn.onclick = () => playAudio(playedClips);
+              actions.appendChild(playBtn);
+              msg.appendChild(actions);
             }
           } catch (ttsErr) {
             console.warn('TTS failed (non-critical):', ttsErr);

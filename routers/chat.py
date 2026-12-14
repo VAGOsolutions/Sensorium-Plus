@@ -15,7 +15,7 @@ from services.models import Message, ChatRequest
 from services.state import AppState, search_documents
 from services.session_service import SessionService
 from services.logger import get_interaction_logger
-from services.utils import StreamSanitizer
+from services.utils import StreamSanitizer, is_degenerate_thought_loop, sanitize_output
 from services.tools import detect_image_intent, execute_image_search, llm_headers as _llm_headers
 
 logger = logging.getLogger(__name__)
@@ -161,10 +161,15 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
         )
 
     user_assistant_messages = []
-    # Prepend session history so multi-turn conversations keep context.
+    # Prepend session history so multi-turn conversations keep context,
+    # skipping any previously poisoned thought-loop responses.
     for hist in history_messages:
-        if hist.get("role") in ("user", "assistant") and hist.get("content"):
-            user_assistant_messages.append({"role": hist["role"], "content": hist["content"]})
+        hist_content = hist.get("content", "")
+        if hist.get("role") == "assistant" and is_degenerate_thought_loop(hist_content):
+            logger.warning("Skipping poisoned thought-loop assistant turn from session history")
+            continue
+        if hist.get("role") in ("user", "assistant") and hist_content:
+            user_assistant_messages.append({"role": hist["role"], "content": hist_content})
     for msg in request.messages:
         if msg.role == "system":
             system_parts.append(msg.content)
@@ -173,14 +178,16 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
 
     combined_system = "\n\n".join(p for p in system_parts if p)
 
+    use_qwen_nothink = "qwen" in (app_state.model_name or "").lower()
     api_messages = [{"role": "system", "content": combined_system}]
     for i, msg in enumerate(user_assistant_messages):
         content = msg["content"]
-        if msg["role"] == "user" and i == len(user_assistant_messages) - 1:
+        if use_qwen_nothink and msg["role"] == "user" and i == len(user_assistant_messages) - 1:
             content = "/nothink " + content
-            logger.info("Added /nothink prefix to disable model thinking process")
+            logger.info("Added /nothink prefix to disable Qwen model thinking process")
         api_messages.append({"role": msg["role"], "content": content})
 
+    is_gemma = "gemma" in (app_state.model_name or "").lower()
     api_payload = {
         "model": app_state.model_name,
         "messages": api_messages,
@@ -188,18 +195,124 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
         "temperature": app_state.llm_temperature,
         "top_p": app_state.llm_top_p,
         "max_tokens": app_state.llm_max_tokens,
-        # Disable Qwen3.5 thinking mode — otherwise reasoning tokens exhaust max_tokens.
         # Disable thinking. vLLM honours chat_template_kwargs; the LiteLLM proxy
         # ignores it and needs reasoning_effort, so send both.
         "chat_template_kwargs": {"enable_thinking": False},
         "reasoning_effort": "none",
     }
+    if is_gemma:
+        # Prevent Gemma 4 4-bit from degenerating into empty "thought\nthought..." loops.
+        api_payload["frequency_penalty"] = 0.3
+        api_payload["presence_penalty"] = 0.2
+        api_payload["stop"] = ["thought\nthought"]
 
     logger.info(f"Making request to RunPod with {len(api_messages)} messages")
     logger.info(f"RunPod payload: {json.dumps(api_payload, indent=2, ensure_ascii=False)}")
 
+    async def _recover_from_thought_loop(client: httpx.AsyncClient) -> str:
+        """Retry once with lean context & stronger anti-repetition; else return a polite fallback."""
+        user_query = request.messages[-1].content if request.messages else ""
+        retry_messages = [
+            {"role": "system", "content": system_content},
+            {"role": "user", "content": user_query},
+        ]
+        retry_payload = {
+            "model": app_state.model_name,
+            "messages": retry_messages,
+            "stream": False,
+            "temperature": 1.0,
+            "top_p": 0.95,
+            "max_tokens": app_state.llm_max_tokens,
+            "frequency_penalty": 0.6,
+            "presence_penalty": 0.4,
+            "stop": ["thought\nthought"],
+            "chat_template_kwargs": {"enable_thinking": False},
+            "reasoning_effort": "none",
+        }
+        try:
+            r = await client.post(
+                f"{app_state.llm_api_url}/v1/chat/completions",
+                headers=_llm_headers(app_state),
+                json=retry_payload,
+            )
+            if r.status_code == 200:
+                raw_retry = (r.json()["choices"][0]["message"].get("content") or "").strip()
+                if raw_retry and not is_degenerate_thought_loop(raw_retry):
+                    cleaned = sanitize_output(raw_retry).strip()
+                    if cleaned:
+                        logger.info(f"[{session_id}] Recovered from thought loop via retry")
+                        return cleaned
+        except Exception as retry_err:
+            logger.warning(f"[{session_id}] Thought-loop recovery retry failed: {retry_err}")
+
+        if request.audience in ("children", "students"):
+            return (
+                "Dazu weiß ich leider gerade nichts Genaues, aber frag mich gern etwas "
+                "zu unseren Ausstellungsstücken im Museum!"
+            )
+        return (
+            "Dazu weiß ich leider gerade nichts Genaues, aber fragen Sie mich gern etwas "
+            "zu unseren Ausstellungsstücken im Museum!"
+        )
+
     try:
         async with httpx.AsyncClient(timeout=app_state.llm_timeout) as client:
+            full_response = ""
+            raw_response = ""
+            thought_loop_detected = False
+            sanitizer = StreamSanitizer()
+            stream_finalized = False
+
+            async def _finalize_stream(override_text: Optional[str] = None):
+                nonlocal full_response, stream_finalized
+                if stream_finalized:
+                    return ""
+                stream_finalized = True
+                emitted_tail = ""
+                if override_text is not None:
+                    full_response = override_text
+                    emitted_tail = override_text
+                else:
+                    tail = sanitizer.flush()
+                    if tail:
+                        full_response += tail
+                        emitted_tail = tail
+                response_time_ms = (time.time() - start_time) * 1000
+                user_query = request.messages[-1].content if request.messages else ""
+
+                interaction_logger.log_interaction(
+                    session_id=session_id,
+                    user_query=user_query,
+                    audience=request.audience,
+                    rag_enabled=request.rag,
+                    retrieved_documents=retrieved_docs,
+                    full_prompt_messages=api_messages,
+                    llm_response=full_response,
+                    response_time_ms=response_time_ms,
+                    metadata={
+                        "model": app_state.model_name,
+                        "rag_context_length": len(rag_context),
+                        "num_retrieved_docs": len(retrieved_docs),
+                        "thought_loop_recovered": thought_loop_detected,
+                    },
+                )
+                if (
+                    request.session_id
+                    and full_response
+                    and not is_degenerate_thought_loop(full_response)
+                ):
+                    await app_state.session_service.append_messages(
+                        request.session_id,
+                        [
+                            {"role": "user", "content": user_query},
+                            {"role": "assistant", "content": full_response},
+                        ],
+                    )
+                    logger.info(f"Saved 2 messages for session {request.session_id}")
+
+                logger.info(f"[{session_id}] Logged interaction: {response_time_ms:.2f}ms")
+                return emitted_tail
+
             async with client.stream(
                 "POST",
                 f"{app_state.llm_api_url}/v1/chat/completions",
@@ -223,48 +336,6 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
                     return
 
                 logger.info("Streaming RunPod response...")
-                full_response = ""
-                sanitizer = StreamSanitizer()
-                stream_finalized = False
-
-                async def _finalize_stream():
-                    nonlocal full_response, stream_finalized
-                    if stream_finalized:
-                        return ""
-                    stream_finalized = True
-                    tail = sanitizer.flush()
-                    if tail:
-                        full_response += tail
-                    response_time_ms = (time.time() - start_time) * 1000
-                    user_query = request.messages[-1].content if request.messages else ""
-
-                    interaction_logger.log_interaction(
-                        session_id=session_id,
-                        user_query=user_query,
-                        audience=request.audience,
-                        rag_enabled=request.rag,
-                        retrieved_documents=retrieved_docs,
-                        full_prompt_messages=api_messages,
-                        llm_response=full_response,
-                        response_time_ms=response_time_ms,
-                        metadata={
-                            "model": app_state.model_name,
-                            "rag_context_length": len(rag_context),
-                            "num_retrieved_docs": len(retrieved_docs),
-                        },
-                    )
-                    if request.session_id and full_response:
-                        await app_state.session_service.append_messages(
-                            request.session_id,
-                            [
-                                {"role": "user", "content": user_query},
-                                {"role": "assistant", "content": full_response},
-                            ],
-                        )
-                        logger.info(f"Saved 2 messages for session {request.session_id}")
-
-                    logger.info(f"[{session_id}] Logged interaction: {response_time_ms:.2f}ms")
-                    return tail
 
                 async for line in response.aiter_lines():
                     if line.strip():
@@ -274,18 +345,22 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
 
                             if line == "[DONE]":
                                 logger.info(f"[{session_id}] RunPod response completed successfully (DONE)")
-                                tail = await _finalize_stream()
-                                if tail:
-                                    yield f"data: {json.dumps({'content': tail})}\n\n"
                                 break
 
                             data = json.loads(line)
 
                             if "choices" in data and len(data["choices"]) > 0:
                                 delta = data["choices"][0].get("delta", {})
-                                content = delta.get("content", "")
-                                if content:
-                                    content = sanitizer.feed(content)
+                                raw_chunk = delta.get("content", "")
+                                if raw_chunk:
+                                    raw_response += raw_chunk
+                                    if is_degenerate_thought_loop(raw_response):
+                                        logger.warning(
+                                            f"[{session_id}] Detected Gemma thought loop — aborting stream and recovering"
+                                        )
+                                        thought_loop_detected = True
+                                        break
+                                    content = sanitizer.feed(raw_chunk)
                                     if content:
                                         full_response += content
                                         sse_data = json.dumps({"content": content})
@@ -293,18 +368,26 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
 
                             if data.get("choices", [{}])[0].get("finish_reason"):
                                 logger.info(f"[{session_id}] RunPod response completed successfully")
-                                tail = await _finalize_stream()
-                                if tail:
-                                    yield f"data: {json.dumps({'content': tail})}\n\n"
                                 break
 
                         except json.JSONDecodeError:
                             continue
 
-                if not stream_finalized:
-                    tail = await _finalize_stream()
-                    if tail:
-                        yield f"data: {json.dumps({'content': tail})}\n\n"
+            if not thought_loop_detected:
+                tail = sanitizer.flush()
+                if tail:
+                    full_response += tail
+                    yield f"data: {json.dumps({'content': tail})}\n\n"
+
+            # Recover if a thought loop was detected OR if the model emitted only empty "thought" tokens.
+            if thought_loop_detected or not full_response.strip() or is_degenerate_thought_loop(raw_response):
+                thought_loop_detected = True
+                recovered = await _recover_from_thought_loop(client)
+                emitted = await _finalize_stream(override_text=recovered)
+                if emitted:
+                    yield f"data: {json.dumps({'content': emitted})}\n\n"
+            elif not stream_finalized:
+                await _finalize_stream()
 
     except httpx.TimeoutException as e:
         error_msg = f"RunPod request timeout: {str(e)}"

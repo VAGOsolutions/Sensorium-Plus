@@ -9,6 +9,7 @@ STT: POST {base}/v1/audio/transcriptions   (multipart, like OpenAI Whisper API)
 TTS: POST {base}/v1/audio/speech            (JSON, like OpenAI speech API)
 """
 
+import asyncio
 import base64
 import logging
 from typing import Optional
@@ -101,10 +102,20 @@ class RemoteTTSClient:
         self.model = model
         self.audio_format = audio_format
         self.timeout = timeout
+        self._client: Optional[httpx.AsyncClient] = None
+        self._client_loop = None
         logger.info(f"Initialized Remote TTS client: {self.base_url} (model={model})")
 
     def _headers(self) -> dict:
         return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+
+    def _get_client(self) -> httpx.AsyncClient:
+        """Reuse a persistent HTTP keep-alive client on the current event loop."""
+        loop = asyncio.get_running_loop()
+        if self._client is None or self._client.is_closed or self._client_loop is not loop:
+            self._client = httpx.AsyncClient(timeout=self.timeout)
+            self._client_loop = loop
+        return self._client
 
     async def synthesize(self, text: str, voice: str) -> bytes:
         """Synthesize speech, returning raw audio bytes (mp3 by default)."""
@@ -114,12 +125,12 @@ class RemoteTTSClient:
             "voice": voice,
             "response_format": self.audio_format,
         }
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            response = await client.post(
-                self.speech_endpoint,
-                headers=self._headers(),
-                json=body,
-            )
+        client = self._get_client()
+        response = await client.post(
+            self.speech_endpoint,
+            headers=self._headers(),
+            json=body,
+        )
 
         if response.status_code != 200:
             msg = f"Remote TTS error: {response.status_code} - {response.text[:200]}"

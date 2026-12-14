@@ -76,3 +76,14 @@ async def test_detect_image_intent_json_fallback_returns_none_for_null(monkeypat
 
     q = await tools.detect_image_intent("Hallo!", _make_state(url))
     assert q is None
+
+
+def test_should_check_image_intent_prefilter():
+    assert tools.should_check_image_intent("Zeige mir ein Bild von Rhino!")
+    assert tools.should_check_image_intent("Was macht das Synchrotron?")
+    assert tools.should_check_image_intent("Wie sieht der Roboter aus?")
+    assert not tools.should_check_image_intent("Hallo!")
+    assert not tools.should_check_image_intent("Danke!")
+    assert not tools.should_check_image_intent("Merke dir meinen Namen: Lucas")
+    assert not tools.should_check_image_intent("Was ist das?")
+    assert not tools.should_check_image_intent("Was kostet ein Flug zum Mars?")

@@ -205,7 +205,8 @@ Then configure LLM and TTS in `.env`:
 
 ```env
 LLM_API_URL=http://host.docker.internal:8000
-MODEL_NAME=mlx-community/Qwen3.8-27B-4bit
+# MODEL_NAME=mlx-community/Qwen3.8-27B-4bit
+MODEL_NAME=mlx-community/gemma-4-12B-it-4bit
 LITELLM_API_KEY=
 
 EMBEDDING_BACKEND=local
