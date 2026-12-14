@@ -51,7 +51,7 @@ async def lifespan(app: FastAPI):
     llm_timeout = float(os.getenv("LLM_TIMEOUT", "120"))
     llm_temperature = float(os.getenv("LLM_TEMPERATURE", "0.7"))
     llm_top_p = float(os.getenv("LLM_TOP_P", "0.9"))
-    llm_max_tokens = int(os.getenv("LLM_MAX_TOKENS", "512"))
+    llm_max_tokens = int(os.getenv("LLM_MAX_TOKENS", "150"))
     rag_n_results = int(os.getenv("RAG_N_RESULTS", "3"))
     rag_score_threshold = float(os.getenv("RAG_SCORE_THRESHOLD", "0.4"))
     logger.info(f"LLM API URL: {llm_api_url}")
