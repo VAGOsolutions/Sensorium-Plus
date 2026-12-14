@@ -15,7 +15,7 @@ from services.models import Message, ChatRequest
 from services.state import AppState, search_documents
 from services.session_service import SessionService
 from services.logger import get_interaction_logger
-from services.utils import strip_emojis
+from services.utils import StreamSanitizer
 from services.tools import detect_image_intent, execute_image_search, llm_headers as _llm_headers
 
 logger = logging.getLogger(__name__)
@@ -95,6 +95,11 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
 
     if "emoji" not in system_content.lower():
         system_content += "\nIMPORTANT: Do NOT use any emojis in your responses."
+    if "markdown" not in system_content.lower():
+        system_content += (
+            "\nIMPORTANT: Reply in plain text only. Do NOT use any Markdown formatting "
+            "(no bold **text**, italics *text*, # headings, bullet lists, code blocks, or links)."
+        )
 
     if few_shot_messages:
         system_content += "\n\nHere are some examples of how to respond:\n"
@@ -211,6 +216,48 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
 
                 logger.info("Streaming RunPod response...")
                 full_response = ""
+                sanitizer = StreamSanitizer()
+                stream_finalized = False
+
+                async def _finalize_stream():
+                    nonlocal full_response, stream_finalized
+                    if stream_finalized:
+                        return ""
+                    stream_finalized = True
+                    tail = sanitizer.flush()
+                    if tail:
+                        full_response += tail
+                    response_time_ms = (time.time() - start_time) * 1000
+                    user_query = request.messages[-1].content if request.messages else ""
+
+                    interaction_logger.log_interaction(
+                        session_id=session_id,
+                        user_query=user_query,
+                        audience=request.audience,
+                        rag_enabled=request.rag,
+                        retrieved_documents=retrieved_docs,
+                        full_prompt_messages=api_messages,
+                        llm_response=full_response,
+                        response_time_ms=response_time_ms,
+                        metadata={
+                            "model": app_state.model_name,
+                            "rag_context_length": len(rag_context),
+                            "num_retrieved_docs": len(retrieved_docs),
+                        },
+                    )
+                    if request.session_id and full_response:
+                        await app_state.session_service.append_messages(
+                            request.session_id,
+                            [
+                                {"role": "user", "content": user_query},
+                                {"role": "assistant", "content": full_response},
+                            ],
+                        )
+                        logger.info(f"Saved 2 messages for session {request.session_id}")
+
+                    logger.info(f"[{session_id}] Logged interaction: {response_time_ms:.2f}ms")
+                    return tail
+
                 async for line in response.aiter_lines():
                     if line.strip():
                         try:
@@ -219,35 +266,9 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
 
                             if line == "[DONE]":
                                 logger.info(f"[{session_id}] RunPod response completed successfully (DONE)")
-                                response_time_ms = (time.time() - start_time) * 1000
-                                user_query = request.messages[-1].content if request.messages else ""
-
-                                interaction_logger.log_interaction(
-                                    session_id=session_id,
-                                    user_query=user_query,
-                                    audience=request.audience,
-                                    rag_enabled=request.rag,
-                                    retrieved_documents=retrieved_docs,
-                                    full_prompt_messages=api_messages,
-                                    llm_response=full_response,
-                                    response_time_ms=response_time_ms,
-                                    metadata={
-                                        "model": app_state.model_name,
-                                        "rag_context_length": len(rag_context),
-                                        "num_retrieved_docs": len(retrieved_docs),
-                                    },
-                                )
-                                if request.session_id and full_response:
-                                    await app_state.session_service.append_messages(
-                                        request.session_id,
-                                        [
-                                            {"role": "user", "content": user_query},
-                                            {"role": "assistant", "content": full_response},
-                                        ],
-                                    )
-                                    logger.info(f"Saved 2 messages for session {request.session_id}")
-
-                                logger.info(f"[{session_id}] Logged interaction: {response_time_ms:.2f}ms")
+                                tail = await _finalize_stream()
+                                if tail:
+                                    yield f"data: {json.dumps({'content': tail})}\n\n"
                                 break
 
                             data = json.loads(line)
@@ -256,48 +277,26 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
                                 delta = data["choices"][0].get("delta", {})
                                 content = delta.get("content", "")
                                 if content:
-                                    content = strip_emojis(content)
-                                    full_response += content
+                                    content = sanitizer.feed(content)
                                     if content:
+                                        full_response += content
                                         sse_data = json.dumps({"content": content})
                                         yield f"data: {sse_data}\n\n"
 
                             if data.get("choices", [{}])[0].get("finish_reason"):
                                 logger.info(f"[{session_id}] RunPod response completed successfully")
-                                response_time_ms = (time.time() - start_time) * 1000
-                                user_query = request.messages[-1].content if request.messages else ""
-
-                                interaction_logger.log_interaction(
-                                    session_id=session_id,
-                                    user_query=user_query,
-                                    audience=request.audience,
-                                    rag_enabled=request.rag,
-                                    retrieved_documents=retrieved_docs,
-                                    full_prompt_messages=api_messages,
-                                    llm_response=full_response,
-                                    response_time_ms=response_time_ms,
-                                    metadata={
-                                        "model": app_state.model_name,
-                                        "rag_context_length": len(rag_context),
-                                        "num_retrieved_docs": len(retrieved_docs),
-                                    },
-                                )
-
-                                if request.session_id and full_response:
-                                    await app_state.session_service.append_messages(
-                                        request.session_id,
-                                        [
-                                            {"role": "user", "content": user_query},
-                                            {"role": "assistant", "content": full_response},
-                                        ],
-                                    )
-                                    logger.info(f"Saved 2 messages for session {request.session_id}")
-
-                                logger.info(f"[{session_id}] Logged interaction: {response_time_ms:.2f}ms")
+                                tail = await _finalize_stream()
+                                if tail:
+                                    yield f"data: {json.dumps({'content': tail})}\n\n"
                                 break
 
                         except json.JSONDecodeError:
                             continue
+
+                if not stream_finalized:
+                    tail = await _finalize_stream()
+                    if tail:
+                        yield f"data: {json.dumps({'content': tail})}\n\n"
 
     except httpx.TimeoutException as e:
         error_msg = f"RunPod request timeout: {str(e)}"
