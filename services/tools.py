@@ -1,10 +1,18 @@
 import json
 import logging
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
 logger = logging.getLogger(__name__)
+
+# Cache endpoints whose server rejected native tool_choice="auto" (HTTP 400),
+# so subsequent turns go straight to the JSON-prompt fallback without paying
+# an extra failed round-trip each time.
+_NO_NATIVE_TOOLS_URLS: set[str] = set()
+
+_JSON_OBJECT_RE = re.compile(r"\{[^{}]*\}", re.DOTALL)
 
 
 def llm_headers(app_state) -> dict:
@@ -18,10 +26,10 @@ SEARCH_EXHIBIT_IMAGES_TOOL: Dict[str, Any] = {
     "function": {
         "name": "search_exhibit_images",
         "description": (
-            "Search the museum exhibit image database. Call this ONLY when the "
-            "visitor explicitly asks about a specific museum exhibit (e.g. "
-            "the Rhino robot, the Synchrotron / particle accelerator) and "
-            "showing them a photo would meaningfully help their understanding. "
+            "Search the museum exhibit image database. Call this when the "
+            "visitor asks to see a picture/photo OR asks about a specific "
+            "museum exhibit (e.g. the Rhino robot, the Synchrotron / particle "
+            "accelerator) and showing them a photo would help their understanding. "
             "Do NOT call for greetings, general questions, or non-exhibit topics. "
             "Returns one matching image with a German description."
         ),
@@ -42,6 +50,80 @@ SEARCH_EXHIBIT_IMAGES_TOOL: Dict[str, Any] = {
 }
 
 
+async def _detect_image_intent_json_fallback(
+    user_text: str,
+    app_state: Any,
+) -> Optional[str]:
+    """Prompt-based fallback for OpenAI-compatible servers without --enable-auto-tool-choice.
+
+    Asks the LLM to return a tiny JSON object: {"query": "<English query>"} or {"query": null}.
+    """
+    system_prompt = (
+        "You are a routing classifier for a museum chatbot with an exhibit image database "
+        "(currently containing photos of: Rhino robot, Synchrotron / particle accelerator).\n"
+        "Decide whether to show a photo for the visitor's message.\n"
+        "Return ONLY valid JSON with no extra text:\n"
+        '- If the visitor asks to see an image/photo OR asks about a specific exhibit in our database: '
+        '{"query": "<short English search query, e.g. Rhino robot or particle accelerator synchrotron>"}\n'
+        '- For greetings, thank-yous, ambiguous cold-start questions ("Was ist das?"), or non-exhibit topics: '
+        '{"query": null}'
+    )
+
+    payload = {
+        "model": app_state.model_name,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": f"/nothink {user_text}"},
+        ],
+        "stream": False,
+        "temperature": 0.0,
+        "max_tokens": 60,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "reasoning_effort": "none",
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=app_state.llm_timeout) as client:
+            r = await client.post(
+                f"{app_state.llm_api_url.rstrip('/')}/v1/chat/completions",
+                headers=llm_headers(app_state),
+                json=payload,
+            )
+    except (httpx.ConnectError, httpx.TimeoutException) as e:
+        logger.warning(f"Tool detection JSON fallback failed (network): {e}")
+        return None
+
+    if r.status_code != 200:
+        logger.warning(f"Tool detection JSON fallback failed (status {r.status_code}): {r.text[:200]}")
+        return None
+
+    try:
+        content = (r.json()["choices"][0]["message"].get("content") or "").strip()
+    except (KeyError, IndexError, json.JSONDecodeError, TypeError) as e:
+        logger.warning(f"Tool detection JSON fallback: unexpected response shape: {e}")
+        return None
+
+    match = _JSON_OBJECT_RE.search(content)
+    if not match:
+        logger.info(f"Tool detection JSON fallback returned non-JSON: {content[:120]}")
+        return None
+
+    try:
+        parsed = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        logger.warning(f"Tool detection JSON fallback could not parse: {match.group(0)[:120]}")
+        return None
+
+    query = parsed.get("query")
+    if isinstance(query, str) and query.strip():
+        query = query.strip()
+        logger.info(f"LLM (JSON fallback) decided to search images: query='{query}'")
+        return query
+
+    logger.info(f"LLM (JSON fallback) chose not to search images for: '{user_text[:80]}'")
+    return None
+
+
 async def detect_image_intent(
     user_text: str,
     app_state: Any,
@@ -51,15 +133,24 @@ async def detect_image_intent(
     Make a non-streaming LLM call with tools=[search_exhibit_images] to decide
     whether to fetch an image for the visitor's query.
 
+    Falls back automatically to a JSON-routing prompt if the LLM server does not
+    have native --enable-auto-tool-choice enabled.
+
     Returns:
-        - Search query string if LLM chose to call the tool
-        - None if LLM did not call any tool, OR if vLLM doesn't support tools
-          (graceful fallback for current deployments without --enable-auto-tool-choice)
+        - Search query string if LLM chose to search for an image
+        - None otherwise
     """
+    base_url = (app_state.llm_api_url or "").rstrip("/")
+    if not base_url:
+        return None
+
+    if base_url in _NO_NATIVE_TOOLS_URLS:
+        return await _detect_image_intent_json_fallback(user_text, app_state)
+
     system_prompt = (
         "You are a museum assistant. For each visitor message, decide if they "
-        "are asking about a specific exhibit that has photographs in our database "
-        "(currently: Rhino robot, Synchrotron / particle accelerator). "
+        "are asking to see a picture OR asking about a specific exhibit that has "
+        "photographs in our database (currently: Rhino robot, Synchrotron / particle accelerator). "
         "If yes, call search_exhibit_images with an English query. "
         "If no, respond with a short empty acknowledgment — do NOT generate a full answer."
     )
@@ -85,7 +176,7 @@ async def detect_image_intent(
     try:
         async with httpx.AsyncClient(timeout=app_state.llm_timeout) as client:
             r = await client.post(
-                f"{app_state.llm_api_url}/v1/chat/completions",
+                f"{base_url}/v1/chat/completions",
                 headers=llm_headers(app_state),
                 json=payload,
             )
@@ -97,12 +188,13 @@ async def detect_image_intent(
         body = r.text[:300]
         if "tool" in body.lower():
             logger.warning(
-                "vLLM does not support tool calling. "
-                "Start vLLM with --enable-auto-tool-choice --tool-call-parser hermes. "
-                f"Response: {body}"
+                "LLM server does not support native tool_choice='auto' — switching to "
+                f"JSON-prompt fallback for {base_url}. (Tip: start vLLM with "
+                "--enable-auto-tool-choice --tool-call-parser qwen3_coder for native tools.)"
             )
-        else:
-            logger.warning(f"Tool detection rejected by LLM (400): {body}")
+            _NO_NATIVE_TOOLS_URLS.add(base_url)
+            return await _detect_image_intent_json_fallback(user_text, app_state)
+        logger.warning(f"Tool detection rejected by LLM (400): {body}")
         return None
 
     if r.status_code != 200:

@@ -32,6 +32,8 @@ services:
     depends_on:
       qdrant:
         condition: service_started
+      image_service:
+        condition: service_started
     networks:
       - sensorium_net
     restart: unless-stopped
