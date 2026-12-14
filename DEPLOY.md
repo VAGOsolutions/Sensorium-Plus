@@ -4,9 +4,9 @@ Sensorium supports three Docker setups depending on the host hardware:
 
 | Setup | Compose file | LLM (Framework & Model) | TTS (`Qwen3-TTS`) | Best for |
 | --- | --- | --- | --- | --- |
-| **Production Dual-GPU (Linux)** | `docker-compose.gpu.yml` | `vllm/vllm-openai` (CUDA, GPU 1): `Qwen3.8-27B` AWQ INT4 | `qwen-tts` / PyTorch CUDA (GPU 0): `Qwen3-TTS-12Hz-1.7B-Base` | Production museum machine (fully offline) |
-| **macOS (Apple Silicon / MLX)** | `docker-compose.yml` + `scripts/mac_tts.sh` | `vllm serve` (MLX, host `:8000`): `mlx-community/gemma-4-12B-it-4bit` | `mlx-audio` (MLX, host `:8002`): `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-6bit` (~0.28 RTF) | Fast local development on Mac |
-| **Single NVIDIA GPU (Linux)** | `docker-compose.yml --profile gpu` | External or local OpenAI-compatible LLM | `qwen-tts` / PyTorch CUDA container (`:8002`): `Qwen3-TTS-12Hz-1.7B-Base` | Linux GPU workstation / dev server |
+| **Production Dual-GPU (Linux NVIDIA)** | `docker-compose.gpu.yml` | `vllm/vllm-openai:v0.32.0` (CUDA, GPU 1): `google/gemma-4-12B-it-qat-w4a16-ct` | `qwen-tts` / PyTorch CUDA (GPU 0): `Qwen3-TTS-12Hz-1.7B-Base` | Offline production museum machine (both GPUs) |
+| **Dev Dual-GPU (Linux NVIDIA)** | `docker-compose.yml --profile gpu` | `vllm/vllm-openai:v0.32.0` (CUDA, GPU 1, `:8001`): `google/gemma-4-12B-it-qat-w4a16-ct` | `qwen-tts` / PyTorch CUDA (GPU 0, `:8002`): `Qwen3-TTS-12Hz-1.7B-Base` | Online Linux dual-GPU workstation / dev server |
+| **macOS (Apple Silicon / MLX)** | `docker-compose.yml` + `scripts/mac_llm.sh` + `scripts/mac_tts.sh` | `vllm serve` (MLX, host `:8000`): `mlx-community/gemma-4-12B-it-4bit` | `mlx-audio` (MLX, host `:8002`): `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-6bit` (~0.28 RTF) | Fast local development on Mac |
 
 ---
 
@@ -23,7 +23,7 @@ over `localhost`. The stack is defined in `docker-compose.gpu.yml`.
 | Service         | Image                       | Port | Runs on         | Does                                        |
 | --------------- | --------------------------- | ---- | --------------- | ------------------------------------------- |
 | `qdrant`        | `qdrant/qdrant:v1.12.4`     | 6333 | CPU             | Vector database (`museum_text`, `clip`)     |
-| `llm`           | `vllm/vllm-openai:v0.31.0`  | 8001 | GPU 1 (3090)    | Chat LLM, Qwen3.8-27B (AWQ INT4), served as `llm` |
+| `llm`           | `vllm/vllm-openai:v0.32.0`  | 8001 | GPU 1 (3090)    | Chat LLM, `google/gemma-4-12B-it-qat-w4a16-ct` (W4A16) |
 | `tts`           | `sensorium-tts-service`     | 8002 | GPU 0 (4090)    | Qwen3-TTS-12Hz-1.7B-Base, voice cloning     |
 | `backend`       | `sensorium-backend`         | 8888 | CPU             | The API clients talk to; STT and embeddings |
 | `image_service` | `sensorium-image-service`   | 8000 | CPU             | CLIP image search                           |
@@ -49,15 +49,10 @@ All state lives under `./.stack/` in the repo checkout and survives `down` and r
 
 | Card | Used by | VRAM |
 | --- | --- | --- |
-| GPU 1, 3090 | vLLM, alone | ~23 of 24 GB: 18.4 GiB weights, ~3.7 GiB KV cache (~46k tokens) |
-| GPU 0, 4090 | TTS, the desktop, Unity | TTS ~5 GB, desktop ~0.1 GB, **~19 GB left for Unity** |
+| GPU 1, 3090 (default `LLM_GPU_ID=1`) | vLLM (`google/gemma-4-12B-it-qat-w4a16-ct`) | ~7.5 GiB weights + large KV cache (`VLLM_GPU_MEM_UTIL=0.90`) |
+| GPU 0, 4090 (default `TTS_GPU_ID=0`) | TTS, the desktop, Unity | TTS ~5 GB, desktop ~0.1 GB, **~19 GB left for Unity** |
 
-The LLM sits on the 3090 because the card it runs on is practically full. Unity renders on
-the card that drives the display, the 4090, so the 4090 needs free room for Unity. The two
-cards are close in decode speed: the LLM measured 46.5 tokens/s on the 4090 and 43.8 tokens/s
-on the 3090.
-
-Keep everything else off GPU 1. If vLLM can't get its 96% at startup it fails to start.
+The NVIDIA setup always uses **both GPUs** by default: GPU 1 is dedicated to vLLM (`google/gemma-4-12B-it-qat-w4a16-ct`) and GPU 0 runs Qwen3-TTS alongside the display/Unity. *(If you ever need to test temporarily on a single 24 GB card, you can override `LLM_GPU_ID=0 TTS_GPU_ID=0 VLLM_GPU_MEM_UTIL=0.55`.)*
 
 ## 1. Prerequisites
 
@@ -137,19 +132,18 @@ docker compose -f docker-compose.gpu.yml down              # stop; .stack/ is ke
 
 The vLLM flags are in the `llm` service's `command`:
 
-- `--gpu-memory-utilization 0.96`: the card fraction vLLM takes. At 0.92 it failed to
-  start. Don't go higher; the CUDA context needs the rest.
+- `--gpu-memory-utilization ${VLLM_GPU_MEM_UTIL:-0.90}`: defaults to `0.90` on dedicated GPU 1
+  in both `docker-compose.gpu.yml` and `docker-compose.yml --profile gpu`.
 - `--max-model-len 16384`: longest request (prompt + answer). Lower it if vLLM can't fit
-  its KV cache.
-- `--max-num-seqs 8`: concurrent requests. The KV cache covers about 2.8 full-length
-  requests at once; shorter ones share it, so 8 short chats run in parallel fine.
-- `--tool-call-parser qwen3_coder` and `--reasoning-parser qwen3`, per the vLLM recipe for
-  Qwen3.8. The older `hermes` parser doesn't match this model's tool-call format. The
-  backend turns thinking off per request (`enable_thinking: false`).
+  its KV cache on smaller cards.
+- `--max-num-seqs 8`: concurrent requests.
+- `--tool-call-parser gemma4` and `--reasoning-parser gemma4`, per vLLM `0.32.0` for Gemma 4.
+  The backend turns thinking off per request (`enable_thinking: false`) and applies
+  anti-repetition penalties + automatic `"thought\nthought"` loop recovery.
 
 ---
 
-## Option B: Standard Docker Compose (`docker-compose.yml`) — macOS (MLX) & Single NVIDIA GPU
+## Option B: Standard Docker Compose (`docker-compose.yml`) — macOS (MLX) & Linux Dual-GPU (Dev)
 
 Use `docker-compose.yml` when running the core stack (`backend`, `qdrant`, `image_service`) in
 Docker while accelerating the LLM and TTS models with the native inference framework for your
@@ -158,7 +152,7 @@ hardware:
 | Platform | LLM Framework & Default Model | TTS Framework & Default Model | Measured TTS Speed |
 | --- | --- | --- | --- |
 | **macOS (Apple Silicon)** | `vllm serve` (MLX) — `mlx-community/gemma-4-12B-it-4bit` | `mlx-audio` (`TTS_ENGINE=mlx`) — `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-6bit` | **~1.1 s / sentence (RTF ~0.28)** |
-| **Linux (NVIDIA GPU)** | `vllm` (CUDA) or external OpenAI-compatible LLM | `qwen-tts` / PyTorch CUDA (`TTS_ENGINE=torch`, `TTS_DEVICE=cuda:0`) — `Qwen/Qwen3-TTS-12Hz-1.7B-Base` (`bfloat16`) | ~2–4 s / sentence |
+| **Linux (NVIDIA Dual-GPU)** | `vllm/vllm-openai:v0.32.0` (CUDA, GPU 1) — `google/gemma-4-12B-it-qat-w4a16-ct` | `qwen-tts` / PyTorch CUDA (`TTS_ENGINE=torch`, GPU 0) — `Qwen/Qwen3-TTS-12Hz-1.7B-Base` (`bfloat16`) | ~2–4 s / sentence |
 
 > **Why do LLM and TTS run natively on macOS instead of inside Docker?**  
 > Docker Desktop on macOS runs containers inside a Linux VM without Apple Metal/MLX/MPS
@@ -180,6 +174,7 @@ hardware:
 | `backend` | `8888` | `http://backend:8888` | FastAPI API, STT (`faster-whisper`), local embeddings (`Qwen3-Embedding-0.6B`) |
 | `image_service` | `8001` → `8000` | `http://image_service:8000` | CLIP image search (host port `8001` keeps host port `8000` free for the host LLM) |
 | `qdrant` | `6333`, `6334` | `http://qdrant:6333` | Vector database (`museum_text`, `clip`) |
+| `llm` (`--profile gpu`) | `8000` → `8001` | `http://llm:8001` (NVIDIA Docker) or `http://host.docker.internal:8000` (macOS MLX) | `google/gemma-4-12B-it-qat-w4a16-ct` on NVIDIA CUDA; `mlx-community/gemma-4-12B-it-4bit` on macOS MLX |
 | `tts` (`tts_service`) | `8002` | `http://tts:8002` (NVIDIA Docker) or `http://host.docker.internal:8002` (macOS MLX) | Dual-engine `Qwen3-TTS` server (`mlx-audio` on macOS, `qwen-tts` on CUDA) |
 
 ### 1. Prerequisites
@@ -231,12 +226,12 @@ TTS_MODEL=qwen3-tts
 TTS_TIMEOUT=120
 ```
 
-**For Linux with a single NVIDIA GPU (CUDA `qwen-tts` container via `--profile gpu`):**
+**For Linux with NVIDIA Dual-GPU (CUDA `vllm` Gemma 4 on GPU 1 + `qwen-tts` on GPU 0 via `--profile gpu`):**
 
 ```env
-LLM_API_URL=https://llm.sklm-factory.de   # or your local/host LLM URL (no /v1)
-MODEL_NAME=<your-model-name>
-LITELLM_API_KEY=<key-if-needed>
+LLM_API_URL=http://llm:8001
+MODEL_NAME=google/gemma-4-12B-it-qat-w4a16-ct
+LITELLM_API_KEY=
 LLM_MAX_TOKENS=150
 
 EMBEDDING_BACKEND=local
@@ -244,6 +239,7 @@ EMBEDDING_BACKEND=local
 TTS_BACKEND=remote
 TTS_API_URL=http://tts:8002
 TTS_MODEL=qwen3-tts
+TTS_DEFAULT_VOICE=children_voice
 TTS_TIMEOUT=120
 ```
 
@@ -251,13 +247,11 @@ TTS_TIMEOUT=120
 
 #### On macOS (Apple Silicon / MLX)
 
-1. Start the local MLX LLM server on port `8000`:
+1. Start the local MLX Gemma 4 server on port `8000`:
    ```bash
-   vllm serve mlx-community/gemma-4-12B-it-4bit \
-     --served-model-name mlx-community/gemma-4-12B-it-4bit \
-     --port 8000
+   bash scripts/mac_llm.sh
    ```
-   *(The backend automatically adapts to Gemma 4: applies anti-repetition penalties + `"thought\nthought"` loop recovery, skips Qwen-only `/nothink` prefixes, and falls back to JSON-based image-intent routing automatically if `--enable-auto-tool-choice` is not passed.)*
+   *(Runs `vllm serve mlx-community/gemma-4-12B-it-4bit --port 8000 --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4`. Even if started without tool-calling flags, the backend automatically falls back to JSON-based image-intent routing.)*
 2. Start the native MLX TTS server in a second terminal (creates `tts_service/.venv` with
    Python 3.12 + `tts_service/requirements-mac.txt` on first run, uses `TTS_ENGINE=mlx` and
    warms up Metal graphs on startup):
@@ -269,13 +263,19 @@ TTS_TIMEOUT=120
    docker compose up -d --build
    ```
 
-#### On Linux with NVIDIA GPU
+#### On Linux with NVIDIA Dual-GPU
 
-Build and start the full stack including the PyTorch/CUDA `tts` container (`tts_service/requirements.txt`):
+Both NVIDIA Compose stacks use **GPU 1** for `google/gemma-4-12B-it-qat-w4a16-ct` (`0.90` VRAM)
+and **GPU 0** for `Qwen3-TTS` (~5 GB VRAM):
 
-```bash
-docker compose --profile gpu up -d --build
-```
+- **Online / dev stack (`docker-compose.yml --profile gpu`):**
+  ```bash
+  docker compose --profile gpu up -d --build
+  ```
+- **Offline production stack (`docker-compose.gpu.yml`):**
+  ```bash
+  bash scripts/gpu_up.sh
+  ```
 
 `tts_service/server.py` automatically selects `TTS_ENGINE=mlx` on macOS (when `mlx-audio` is
 installed) and `TTS_ENGINE=torch` on Linux/NVIDIA (`TTS_DEVICE=cuda:0`, `TTS_DTYPE=bfloat16`).

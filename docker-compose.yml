@@ -39,9 +39,41 @@ services:
       - sensorium_net
     restart: unless-stopped
 
+  # NVIDIA GPU LLM container (activate with: docker compose --profile gpu up -d).
+  # Uses GPU 1 by default (dual-GPU NVIDIA layout: GPU 1 = LLM, GPU 0 = TTS).
+  # On macOS (Apple Silicon), run MLX Gemma 4 natively via scripts/mac_llm.sh.
+  llm:
+    profiles: ["gpu"]
+    image: vllm/vllm-openai:v0.32.0
+    container_name: sensorium-llm
+    ports:
+      - "8000:8001"
+    command: >
+      google/gemma-4-12B-it-qat-w4a16-ct
+      --served-model-name google/gemma-4-12B-it-qat-w4a16-ct
+      --port 8001
+      --max-model-len 16384 --max-num-seqs 8
+      --gpu-memory-utilization ${VLLM_GPU_MEM_UTIL:-0.90}
+      --enable-auto-tool-choice --tool-call-parser gemma4
+      --reasoning-parser gemma4
+    shm_size: 2gb
+    volumes:
+      - llm_cache:/root/.cache
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${LLM_GPU_ID:-1}"]
+              capabilities: [gpu]
+    networks:
+      - sensorium_net
+    restart: unless-stopped
+
   # NVIDIA GPU TTS container (activate with: docker compose --profile gpu up -d).
-  # On macOS (Apple Silicon), run tts_service natively with MPS via scripts/mac_tts.sh
-  # because Docker Desktop Linux VMs cannot access Apple Metal/MPS GPUs.
+  # Uses GPU 0 by default (dual-GPU NVIDIA layout: GPU 1 = LLM, GPU 0 = TTS).
+  # On macOS (Apple Silicon), run tts_service natively with MLX via scripts/mac_tts.sh
+  # because Docker Desktop Linux VMs cannot access Apple Metal/MLX GPUs.
   tts:
     profiles: ["gpu"]
     build: ./tts_service
@@ -61,7 +93,7 @@ services:
         reservations:
           devices:
             - driver: nvidia
-              count: 1
+              device_ids: ["${TTS_GPU_ID:-0}"]
               capabilities: [gpu]
     networks:
       - sensorium_net
@@ -107,6 +139,7 @@ volumes:
   sensorium_db:
   image_service_cache:
   tts_cache:
+  llm_cache:
 
 networks:
   sensorium_net:

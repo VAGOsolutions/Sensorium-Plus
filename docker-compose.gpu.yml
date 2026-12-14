@@ -3,16 +3,15 @@
 #
 #   docker compose -f docker-compose.gpu.yml up -d
 #
-# GPU layout (two 24 GB cards; the Unity frontend runs on the same machine):
-# - GPU 1, RTX 3090, no display: the LLM, alone. vLLM takes 96% of the card.
-# - GPU 0, RTX 4090, drives the desktop: the TTS (~5 GB), the desktop and Unity's rendering
-#   share the rest. Whisper, embeddings and CLIP run on the CPU.
+# GPU layout (dual-GPU NVIDIA setup; GPU 1 = LLM, GPU 0 = TTS + display/Unity):
+# - GPU 1 (LLM_GPU_ID=1), RTX 3090, headless: vLLM serving google/gemma-4-12B-it-qat-w4a16-ct.
+# - GPU 0 (TTS_GPU_ID=0), RTX 4090, display: Qwen3-TTS (~5 GB), desktop and Unity.
+#   Whisper, embeddings and CLIP run on the CPU.
 #
-# VRAM budget for the LLM: the Qwen3.8-27B AWQ checkpoint is 21 GB, but with
-# --language-model-only (skips the 0.9 GB vision encoder) and no speculative decoding (skips
-# the 0.85 GB MTP head) vLLM loads 18.4 GiB of weights. At 96% that leaves ~3.6 GiB of KV
-# cache (~45k tokens, ~2.8 concurrent 16k requests). 0.92 was too low (startup fails).
-# If vLLM fails to start, lower --max-model-len or --max-num-seqs.
+# VRAM budget for the LLM: google/gemma-4-12B-it-qat-w4a16-ct (W4A16 compressed-tensors)
+# uses ~7.5 GiB for weights. On dedicated GPU 1 (0.90 utilization), that leaves ample room
+# for KV cache. (If running temporarily on a single 24 GB card, override LLM_GPU_ID=0
+# VLLM_GPU_MEM_UTIL=0.55.)
 #
 # The services share compose's default network and reach each other by service name
 # (http://llm:8001); each restarts on its own. Only the backend port (8888) is published,
@@ -29,15 +28,20 @@ services:
     restart: unless-stopped
 
   llm:
-    image: vllm/vllm-openai:v0.31.0
-    # Third-party INT4 quant; Qwen has no official INT4 of 3.8 yet. Text only, so the
-    # vision encoder is not loaded. Parsers per the vLLM Qwen3.8 recipe.
+    image: vllm/vllm-openai:v0.32.0
+    # Official Google Gemma 4 12B W4A16 QAT checkpoint (compressed-tensors).
+    # Legacy Qwen3.8-27B command kept commented below for reference:
+    #   cyankiwi/Qwen3.8-27B-AWQ-INT4 --served-model-name llm --port 8001 --language-model-only
+    #   --max-model-len 16384 --max-num-seqs 8 --gpu-memory-utilization 0.96
+    #   --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3
     command: >
-      cyankiwi/Qwen3.8-27B-AWQ-INT4 --served-model-name llm --port 8001
-      --language-model-only
-      --max-model-len 16384 --max-num-seqs 8 --gpu-memory-utilization 0.96
-      --enable-auto-tool-choice --tool-call-parser qwen3_coder
-      --reasoning-parser qwen3
+      google/gemma-4-12B-it-qat-w4a16-ct
+      --served-model-name google/gemma-4-12B-it-qat-w4a16-ct
+      --port 8001
+      --max-model-len 16384 --max-num-seqs 8
+      --gpu-memory-utilization ${VLLM_GPU_MEM_UTIL:-0.90}
+      --enable-auto-tool-choice --tool-call-parser gemma4
+      --reasoning-parser gemma4
     environment:
       - HF_HUB_OFFLINE=1
     shm_size: 2gb
@@ -48,7 +52,7 @@ services:
         reservations:
           devices:
             - driver: nvidia
-              device_ids: ["1"]       # RTX 3090, headless
+              device_ids: ["${LLM_GPU_ID:-1}"]  # RTX 3090, headless (LLM)
               capabilities: [gpu]
     restart: unless-stopped
 
@@ -68,7 +72,7 @@ services:
         reservations:
           devices:
             - driver: nvidia
-              device_ids: ["0"]       # RTX 4090, shared with the desktop and Unity
+              device_ids: ["${TTS_GPU_ID:-0}"]  # RTX 4090, shared with desktop and Unity
               capabilities: [gpu]
     restart: unless-stopped
 
@@ -86,7 +90,9 @@ services:
       - QDRANT_URL=http://qdrant:6333
       - IMAGE_SERVICE_URL=http://image_service:8000
       - LLM_API_URL=http://llm:8001
-      - MODEL_NAME=llm
+      # - MODEL_NAME=llm
+      - MODEL_NAME=google/gemma-4-12B-it-qat-w4a16-ct
+      - LLM_MAX_TOKENS=150
       - TTS_BACKEND=remote
       - TTS_API_URL=http://tts:8002
       - TTS_MODEL=qwen3-tts

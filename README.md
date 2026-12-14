@@ -7,9 +7,9 @@ Backend for **Pfiffikus**, the **Sensorium museum owl** — a voice-enabled Germ
 ```
 Unity XR / Web Client ──HTTP──▶ FastAPI Backend (:8888)
                                   ├── STT (faster-whisper local · or remote endpoint)
-                                  ├── LLM (OpenAI-compatible)
-                                  │    ├── macOS (MLX):  gemma-4-12B-it-4bit via vllm serve (:8000)
-                                  │    ├── NVIDIA CUDA:  Qwen3.8-27B AWQ via vLLM container (:8001)
+                                  ├── LLM (Gemma 4 12B, OpenAI-compatible)
+                                  │    ├── macOS (MLX):  mlx-community/gemma-4-12B-it-4bit via vllm serve (:8000)
+                                  │    ├── NVIDIA CUDA:  google/gemma-4-12B-it-qat-w4a16-ct via vLLM (:8001)
                                   │    └── pre-filtered image search (native tools + JSON fallback)
                                   ├── TTS (Qwen3-TTS Base voice cloning, :8002 · or edge-tts fallback)
                                   │    ├── macOS (MLX):  mlx-audio · Qwen3-TTS-12Hz-1.7B-Base-6bit (~0.28 RTF)
@@ -26,8 +26,8 @@ Unity XR / Web Client ──HTTP──▶ FastAPI Backend (:8888)
 | Component | macOS (Apple Silicon) | Linux (NVIDIA GPU) |
 | --- | --- | --- |
 | **Core stack** (`backend`, `qdrant`, `image_service`) | Docker Compose (`docker-compose.yml`) | Docker Compose (`docker-compose.yml --profile gpu` or `docker-compose.gpu.yml`) |
-| **Chat LLM** | Native host `vllm serve` (**MLX**): `mlx-community/gemma-4-12B-it-4bit` (`:8000`) | Docker `vllm/vllm-openai` (**CUDA**): `Qwen3.8-27B` AWQ INT4 (`:8001`) |
-| **TTS (`tts_service`)** | Native host `scripts/mac_tts.sh` (**`mlx-audio`**, 6-bit, ~1.1 s/sentence) (`:8002`) | Docker `tts` container (**`qwen-tts` / PyTorch CUDA**, `bfloat16`) (`:8002`) |
+| **Chat LLM** | Native host `scripts/mac_llm.sh` (**MLX**): `mlx-community/gemma-4-12B-it-4bit` (`:8000`) | Docker `vllm/vllm-openai:v0.32.0` (**CUDA**, GPU 1): `google/gemma-4-12B-it-qat-w4a16-ct` (`:8001`) |
+| **TTS (`tts_service`)** | Native host `scripts/mac_tts.sh` (**`mlx-audio`**, 6-bit, ~1.1 s/sentence) (`:8002`) | Docker `tts` container (**`qwen-tts` / PyTorch CUDA**, GPU 0, `bfloat16`) (`:8002`) |
 | **STT & Embeddings** | In-process CPU inside `backend` (`faster-whisper` + `Qwen3-Embedding-0.6B`) | In-process CPU inside `backend` |
 
 > Docker Desktop on macOS runs a Linux VM without Apple Metal/MLX passthrough, so LLM and TTS run natively on macOS and the Docker backend reaches them via `http://host.docker.internal`. On Linux with NVIDIA GPUs, everything runs inside Docker with CUDA passthrough.
@@ -45,7 +45,7 @@ Unity XR / Web Client ──HTTP──▶ FastAPI Backend (:8888)
 | `POST /images/search` | Museum image search (proxied to image service) |
 | `POST /session/create` | Create visitor session |
 
-Audience profiles: `children` · `students` · `adults` · `experts` (each adapts Pfiffikus's language register and maps automatically to the reference voices in `tts_service/voices/`).
+Audience profiles: `children` · `students` · `adults` · `experts` (each adapts Pfiffikus's language register; all use the single default cloned voice `children_voice`).
 
 ## Quick Start
 
@@ -55,9 +55,7 @@ For complete setup instructions across all three hardware profiles (Production D
 
 ```bash
 # 1. Terminal 1 — Start MLX LLM (Gemma 4 12B)
-vllm serve mlx-community/gemma-4-12B-it-4bit \
-  --served-model-name mlx-community/gemma-4-12B-it-4bit \
-  --port 8000
+bash scripts/mac_llm.sh
 
 # 2. Terminal 2 — Start MLX Qwen3-TTS (~0.28 RTF)
 bash scripts/mac_tts.sh
@@ -70,13 +68,13 @@ docker compose up -d --build
 QDRANT_URL=http://localhost:6333 uv run --with httpx python scripts/qdrant_snapshot.py import qdrant_snapshots
 ```
 
-### Linux (NVIDIA GPU)
+### Linux (NVIDIA Dual-GPU: GPU 1 = Gemma 4 W4A16, GPU 0 = Qwen3-TTS)
 
 ```bash
-# Single GPU with external/local LLM + CUDA TTS container:
+# Online / dev dual-GPU stack:
 docker compose --profile gpu up -d --build
 
-# Full offline dual-GPU production stack (RTX 3090 LLM + RTX 4090 TTS):
+# Offline production dual-GPU stack:
 bash scripts/gpu_up.sh
 ```
 
