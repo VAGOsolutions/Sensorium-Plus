@@ -78,20 +78,8 @@ LANGUAGE = os.getenv("TTS_LANGUAGE", "german")
 DEVICE = _resolve_device()
 DTYPE = _resolve_dtype(DEVICE)
 VOICES_DIR = _resolve_voices_dir()
-# Requests naming an unknown voice get this one.
+# Single default voice used for all audiences (children, students, adults, experts).
 DEFAULT_VOICE = os.getenv("TTS_DEFAULT_VOICE", "children_voice")
-
-# Map backend audience names and legacy edge-tts defaults to local voice files.
-VOICE_ALIASES = {
-    "children": "children_voice",
-    "de-DE-AmalaNeural": "children_voice",
-    "students": "student_voice_david",
-    "de-DE-KatjaNeural": "student_voice_david",
-    "adults": "adult_voice_daryoush",
-    "de-DE-ConradNeural": "adult_voice_daryoush",
-    "experts": "adult_voice_daryoush",
-    "de-DE-KillianNeural": "adult_voice_daryoush",
-}
 
 MEDIA_TYPES = {"mp3": "audio/mpeg", "wav": "audio/wav"}
 
@@ -104,17 +92,23 @@ class SpeechRequest(BaseModel):
 
 
 def load_voices(model: Qwen3TTSModel) -> dict:
-    voices = {}
-    for wav in sorted(VOICES_DIR.glob("*.wav")):
-        txt = wav.with_suffix(".txt")
-        ref_text = txt.read_text(encoding="utf-8").strip() if txt.exists() else None
-        voices[wav.stem] = model.create_voice_clone_prompt(
-            ref_audio=str(wav),
-            ref_text=ref_text,
-            x_vector_only_mode=ref_text is None,
-        )
-        logger.info(f"Voice '{wav.stem}' loaded ({'ICL' if ref_text else 'x-vector only'})")
-    return voices
+    """Load only the configured default voice (children_voice) for all audiences."""
+    target_wav = VOICES_DIR / f"{DEFAULT_VOICE}.wav"
+    if not target_wav.exists():
+        available = sorted(VOICES_DIR.glob("*.wav"))
+        if not available:
+            return {}
+        target_wav = available[0]
+
+    txt = target_wav.with_suffix(".txt")
+    ref_text = txt.read_text(encoding="utf-8").strip() if txt.exists() else None
+    prompt = model.create_voice_clone_prompt(
+        ref_audio=str(target_wav),
+        ref_text=ref_text,
+        x_vector_only_mode=ref_text is None,
+    )
+    logger.info(f"Voice '{target_wav.stem}' loaded ({'ICL' if ref_text else 'x-vector only'})")
+    return {target_wav.stem: prompt}
 
 
 @asynccontextmanager
@@ -174,10 +168,7 @@ async def speech(req: SpeechRequest):
     if fmt not in MEDIA_TYPES:
         raise HTTPException(status_code=400, detail=f"response_format must be one of {list(MEDIA_TYPES)}")
 
-    requested_voice = VOICE_ALIASES.get(req.voice, req.voice)
-    voice = requested_voice if requested_voice in app.state.voices else app.state.default_voice
-    if req.voice and voice != req.voice:
-        logger.info(f"Mapped voice '{req.voice}' -> '{voice}'")
+    voice = app.state.default_voice
 
     async with app.state.lock:
         wavs, sr = await asyncio.to_thread(

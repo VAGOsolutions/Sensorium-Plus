@@ -293,16 +293,11 @@ curl -s -X POST http://localhost:8888/speech/synthesize \
 - **Demo UI:** http://localhost:8888/demo
 - **Image Service:** http://localhost:8001/home
 
-### Voices & audience mapping
+### Voice configuration
 
-Reference voices live in `tts_service/voices/` (`<id>.wav` + `<id>.txt` transcript). The TTS
-server automatically maps audience profiles and legacy Edge-TTS voice names:
-
-| Audience / Backend voice | Cloned voice in `tts_service/voices/` |
-| --- | --- |
-| `children` / `de-DE-AmalaNeural` | `children_voice` |
-| `students` / `de-DE-KatjaNeural` | `student_voice_david` |
-| `adults` / `experts` / `de-DE-ConradNeural` / `de-DE-KillianNeural` | `adult_voice_daryoush` |
+A single reference voice (`children_voice` from `tts_service/voices/children_voice.wav` +
+`children_voice.txt`) is used as the default voice across all audience profiles (`children`,
+`students`, `adults`, and `experts`). Legacy Edge-TTS voice aliases are no longer used.
 
 ### Common operations & troubleshooting
 

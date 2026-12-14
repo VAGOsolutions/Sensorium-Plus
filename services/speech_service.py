@@ -34,10 +34,10 @@ class SpeechService:
     """
     
     DEFAULT_VOICES = {
-        "children": "de-DE-AmalaNeural",     # Warm female voice, good for children
-        "students": "de-DE-KatjaNeural",     # Clear female voice
-        "adults": "de-DE-ConradNeural",      # Professional male voice
-        "experts": "de-DE-KillianNeural",    # Clear male voice
+        "children": "children_voice",
+        "students": "children_voice",
+        "adults": "children_voice",
+        "experts": "children_voice",
     }
     
     def __init__(

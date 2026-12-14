@@ -60,7 +60,7 @@ def initialize_speech_service() -> Optional[SpeechService]:
         whisper_model = os.getenv("WHISPER_MODEL", "base")
         whisper_device = os.getenv("WHISPER_DEVICE", "auto")
         whisper_compute = os.getenv("WHISPER_COMPUTE_TYPE", "auto")
-        default_voice = os.getenv("TTS_DEFAULT_VOICE", "")
+        default_voice = os.getenv("TTS_DEFAULT_VOICE", "children_voice")
         default_language = os.getenv("STT_DEFAULT_LANGUAGE", "de")
 
         # Backend selection: "local" (default) or "remote" (OpenAI-compatible endpoint).
