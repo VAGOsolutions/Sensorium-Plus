@@ -18,6 +18,7 @@ services:
       - TTS_BACKEND=${TTS_BACKEND:-remote}
       - TTS_API_URL=${TTS_API_URL:-http://host.docker.internal:8002}
       - TTS_MODEL=${TTS_MODEL:-qwen3-tts}
+      - TTS_DEFAULT_VOICE=${TTS_VOICE:-children_voice}
       - TTS_TIMEOUT=${TTS_TIMEOUT:-120}
       - HOST=0.0.0.0
       - PORT=8888

@@ -67,19 +67,8 @@ DEFAULT_MODEL = (
 MODEL_ID = os.getenv("TTS_MODEL", DEFAULT_MODEL)
 LANGUAGE = os.getenv("TTS_LANGUAGE", "german")
 VOICES_DIR = _resolve_voices_dir()
+# Single default voice used for all audiences (children, students, adults, experts).
 DEFAULT_VOICE = os.getenv("TTS_DEFAULT_VOICE", "children_voice")
-
-# Map backend audience names and legacy edge-tts defaults to local voice files.
-VOICE_ALIASES = {
-    "children": "children_voice",
-    "de-DE-AmalaNeural": "children_voice",
-    "students": "student_voice_david",
-    "de-DE-KatjaNeural": "student_voice_david",
-    "adults": "adult_voice_daryoush",
-    "de-DE-ConradNeural": "adult_voice_daryoush",
-    "experts": "adult_voice_daryoush",
-    "de-DE-KillianNeural": "adult_voice_daryoush",
-}
 
 MEDIA_TYPES = {"mp3": "audio/mpeg", "wav": "audio/wav"}
 
@@ -98,6 +87,19 @@ def _max_audio_tokens(text: str) -> int:
     return max(96, min(768, int(len(text) * 1.8) + 64))
 
 
+def _resolve_default_voice_wav() -> tuple[Path, str | None]:
+    """Resolve only the configured default voice (children_voice) for all audiences."""
+    target_wav = VOICES_DIR / f"{DEFAULT_VOICE}.wav"
+    if not target_wav.exists():
+        available = sorted(VOICES_DIR.glob("*.wav"))
+        if not available:
+            raise RuntimeError(f"No reference voices in {VOICES_DIR} (expected <id>.wav + <id>.txt)")
+        target_wav = available[0]
+    txt = target_wav.with_suffix(".txt")
+    ref_text = txt.read_text(encoding="utf-8").strip() if txt.exists() else None
+    return target_wav, ref_text
+
+
 # ── Engine loaders & synthesizers ───────────────────────────────────────────
 
 def _load_mlx_engine():
@@ -106,17 +108,10 @@ def _load_mlx_engine():
     logger.info(f"Loading MLX TTS model: {MODEL_ID}")
     model = load_model(MODEL_ID)
 
-    voices = {}
-    for wav in sorted(VOICES_DIR.glob("*.wav")):
-        txt = wav.with_suffix(".txt")
-        ref_text = txt.read_text(encoding="utf-8").strip() if txt.exists() else None
-        voices[wav.stem] = {"ref_audio": str(wav), "ref_text": ref_text}
-        logger.info(f"Voice '{wav.stem}' registered for MLX ({'ICL' if ref_text else 'x-vector'})")
-
-    if not voices:
-        raise RuntimeError(f"No reference voices in {VOICES_DIR} (expected <id>.wav + <id>.txt)")
-
-    default = DEFAULT_VOICE if DEFAULT_VOICE in voices else next(iter(voices))
+    wav, ref_text = _resolve_default_voice_wav()
+    default = wav.stem
+    voices = {default: {"ref_audio": str(wav), "ref_text": ref_text}}
+    logger.info(f"Voice '{default}' registered for MLX ({'ICL' if ref_text else 'x-vector'})")
 
     # Warm up MLX Metal graphs once at startup so the first live visitor request
     # runs at full speed (~0.28 RTF) instead of paying shader-compile latency.
@@ -185,21 +180,16 @@ def _load_torch_engine():
         path, device_map=device, dtype=dtype, attn_implementation="sdpa"
     )
 
-    voices = {}
-    for wav in sorted(VOICES_DIR.glob("*.wav")):
-        txt = wav.with_suffix(".txt")
-        ref_text = txt.read_text(encoding="utf-8").strip() if txt.exists() else None
-        voices[wav.stem] = model.create_voice_clone_prompt(
+    wav, ref_text = _resolve_default_voice_wav()
+    default = wav.stem
+    voices = {
+        default: model.create_voice_clone_prompt(
             ref_audio=str(wav),
             ref_text=ref_text,
             x_vector_only_mode=ref_text is None,
         )
-        logger.info(f"Voice '{wav.stem}' loaded ({'ICL' if ref_text else 'x-vector only'})")
-
-    if not voices:
-        raise RuntimeError(f"No reference voices in {VOICES_DIR} (expected <id>.wav + <id>.txt)")
-
-    default = DEFAULT_VOICE if DEFAULT_VOICE in voices else next(iter(voices))
+    }
+    logger.info(f"Voice '{default}' loaded ({'ICL' if ref_text else 'x-vector only'})")
     return model, voices, default
 
 
@@ -268,10 +258,7 @@ async def speech(req: SpeechRequest):
     if fmt not in MEDIA_TYPES:
         raise HTTPException(status_code=400, detail=f"response_format must be one of {list(MEDIA_TYPES)}")
 
-    requested_voice = VOICE_ALIASES.get(req.voice, req.voice)
-    voice = requested_voice if requested_voice in app.state.voices else app.state.default_voice
-    if req.voice and voice != req.voice:
-        logger.info(f"Mapped voice '{req.voice}' -> '{voice}'")
+    voice = app.state.default_voice
 
     t0 = time.perf_counter()
     synth_fn = _synthesize_mlx if app.state.engine == "mlx" else _synthesize_torch
