@@ -68,6 +68,7 @@ for Unity rendering. Embeddings (`Qwen3-Embedding-0.6B`) and CLIP run on the CPU
 From the repo folder, run:
 
 ```bash
+cd /home/sensorium/backend/sensorium
 bash scripts/gpu_up.sh
 ```
 
