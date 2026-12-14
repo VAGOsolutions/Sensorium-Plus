@@ -15,6 +15,10 @@ services:
       # Override host-oriented values from .env with in-network addresses.
       - QDRANT_URL=http://qdrant:6333
       - IMAGE_SERVICE_URL=http://image_service:8000
+      - STT_BACKEND=${STT_BACKEND:-local}
+      - STT_API_URL=${STT_API_URL:-http://host.docker.internal:8003}
+      - STT_MODEL=${STT_MODEL:-cohere}
+      - STT_RESPONSE_FORMAT=${STT_RESPONSE_FORMAT:-json}
       - TTS_BACKEND=${TTS_BACKEND:-remote}
       - TTS_API_URL=${TTS_API_URL:-http://host.docker.internal:8002}
       - TTS_MODEL=${TTS_MODEL:-qwen3-tts}
@@ -40,7 +44,8 @@ services:
     restart: unless-stopped
 
   # NVIDIA GPU LLM container (activate with: docker compose --profile gpu up -d).
-  # Uses GPU 1 by default (dual-GPU NVIDIA layout: GPU 1 = LLM, GPU 0 = TTS).
+  # Shares GPU 1 with Cohere Transcribe 2 STT (LLM 0.55 + STT 0.30 VRAM = 0.85 on 24 GB);
+  # GPU 0 stays dedicated to Qwen3-TTS + display/Unity.
   # On macOS (Apple Silicon), run MLX Gemma 4 natively via scripts/mac_llm.sh.
   llm:
     profiles: ["gpu"]
@@ -53,7 +58,7 @@ services:
       --served-model-name google/gemma-4-12B-it-qat-w4a16-ct
       --port 8001
       --max-model-len 16384 --max-num-seqs 8
-      --gpu-memory-utilization ${VLLM_GPU_MEM_UTIL:-0.90}
+      --gpu-memory-utilization ${VLLM_GPU_MEM_UTIL:-0.55}
       --enable-auto-tool-choice --tool-call-parser gemma4
       --reasoning-parser gemma4
     shm_size: 2gb
@@ -70,6 +75,51 @@ services:
       - sensorium_net
     restart: unless-stopped
 
+  # NVIDIA GPU STT container — Cohere Transcribe 2 via vLLM (activate with: --profile gpu).
+  # Shares GPU 1 with the LLM (0.30 VRAM utilization). On macOS, backend uses local faster-whisper.
+  stt:
+    profiles: ["gpu"]
+    image: vllm/vllm-openai:cohere-asr-v2
+    container_name: cohere-asr
+    ipc: host
+    ports:
+      - "8003:8003"
+    command:
+      - CohereLabs/cohere-transcribe-2.0-vllm
+      - --served-model-name
+      - cohere
+      - --port
+      - "8003"
+      - --trust-remote-code
+      - --max-num-seqs
+      - "${STT_MAX_NUM_SEQS:-64}"
+      - --max-num-batched-tokens
+      - "16384"
+      - --gpu-memory-utilization
+      - "${STT_GPU_MEM_UTIL:-0.30}"
+      - --kernel-config
+      - '{"ir_op_priority":{"rms_norm":["vllm_c","native"],"fused_add_rms_norm":["vllm_c","native"]}}'
+      - --compilation-config
+      - '{"custom_ops":["none","+rotary_embedding","+silu_and_mul"],"max_cudagraph_capture_size":64,"decode_cudagraph_capture_request_sizes":[1,2,4,8,16,24,32,48,64]}'
+    environment:
+      - VLLM_USE_V2_MODEL_RUNNER=1
+      - VLLM_MAX_AUDIO_PREPROCESS_WORKERS=3
+      - VLLM_MAX_AUDIO_DECODE_DURATION_S=4000
+      - VLLM_MAX_AUDIO_CLIP_FILESIZE_MB=700
+      - VLLM_MAX_AUDIO_DECODE_BYTES=536870912
+    volumes:
+      - stt_cache:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${STT_GPU_ID:-1}"]
+              capabilities: [gpu]
+    networks:
+      - sensorium_net
+    restart: unless-stopped
+
   # NVIDIA GPU TTS container (activate with: docker compose --profile gpu up -d).
   # Uses GPU 0 by default (dual-GPU NVIDIA layout: GPU 1 = LLM, GPU 0 = TTS).
   # On macOS (Apple Silicon), run tts_service natively with MLX via scripts/mac_tts.sh
@@ -81,6 +131,7 @@ services:
     ports:
       - "8002:8002"
     environment:
+      - TTS_ENGINE=torch
       - TTS_MODEL=Qwen/Qwen3-TTS-12Hz-1.7B-Base
       - TTS_LANGUAGE=german
       - TTS_DEVICE=cuda:0
@@ -140,6 +191,7 @@ volumes:
   image_service_cache:
   tts_cache:
   llm_cache:
+  stt_cache:
 
 networks:
   sensorium_net:

@@ -18,3 +18,4 @@ tests/
 .stack/
 qdrant_snapshots/
 tts_service/
+stt_service/

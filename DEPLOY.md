@@ -6,7 +6,7 @@ Sensorium supports three Docker setups depending on the host hardware:
 | --- | --- | --- | --- | --- |
 | **Production Dual-GPU (Linux NVIDIA)** | `docker-compose.gpu.yml` | `vllm/vllm-openai:v0.32.0` (CUDA, GPU 1): `google/gemma-4-12B-it-qat-w4a16-ct` | `qwen-tts` / PyTorch CUDA (GPU 0): `Qwen3-TTS-12Hz-1.7B-Base` | Offline production museum machine (both GPUs) |
 | **Dev Dual-GPU (Linux NVIDIA)** | `docker-compose.yml --profile gpu` | `vllm/vllm-openai:v0.32.0` (CUDA, GPU 1, `:8001`): `google/gemma-4-12B-it-qat-w4a16-ct` | `qwen-tts` / PyTorch CUDA (GPU 0, `:8002`): `Qwen3-TTS-12Hz-1.7B-Base` | Online Linux dual-GPU workstation / dev server |
-| **macOS (Apple Silicon / MLX)** | `docker-compose.yml` + `scripts/mac_llm.sh` + `scripts/mac_tts.sh` | `vllm serve` (MLX, host `:8000`): `mlx-community/gemma-4-12B-it-4bit` | `mlx-audio` (MLX, host `:8002`): `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-6bit` (~0.28 RTF) | Fast local development on Mac |
+| **macOS (Apple Silicon / MLX)** | `docker-compose.yml` + `scripts/mac_*.sh` | `vllm serve` (MLX, host `:8000`): `mlx-community/gemma-4-12B-it-4bit` | `mlx-audio` (MLX, host `:8002`): `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-6bit` (~0.28 RTF) | Fast local development on Mac (also supports MLX Cohere Transcribe 2 STT on `:8003`) |
 
 ---
 
@@ -20,13 +20,14 @@ over `localhost`. The stack is defined in `docker-compose.gpu.yml`.
 
 ## What runs
 
-| Service         | Image                       | Port | Runs on         | Does                                        |
-| --------------- | --------------------------- | ---- | --------------- | ------------------------------------------- |
-| `qdrant`        | `qdrant/qdrant:v1.12.4`     | 6333 | CPU             | Vector database (`museum_text`, `clip`)     |
-| `llm`           | `vllm/vllm-openai:v0.32.0`  | 8001 | GPU 1 (3090)    | Chat LLM, `google/gemma-4-12B-it-qat-w4a16-ct` (W4A16) |
-| `tts`           | `sensorium-tts-service`     | 8002 | GPU 0 (4090)    | Qwen3-TTS-12Hz-1.7B-Base, voice cloning     |
-| `backend`       | `sensorium-backend`         | 8888 | CPU             | The API clients talk to; STT and embeddings |
-| `image_service` | `sensorium-image-service`   | 8000 | CPU             | CLIP image search                           |
+| Service         | Image                               | Port | Runs on      | Does                                                       |
+| --------------- | ----------------------------------- | ---- | ------------ | ---------------------------------------------------------- |
+| `qdrant`        | `qdrant/qdrant:v1.12.4`             | 6333 | CPU          | Vector database (`museum_text`, `clip`)                    |
+| `llm`           | `vllm/vllm-openai:v0.32.0`          | 8001 | GPU 1 (3090) | Chat LLM, `google/gemma-4-12B-it-qat-w4a16-ct` (W4A16)     |
+| `stt`           | `vllm/vllm-openai:cohere-asr-v2`    | 8003 | GPU 1 (3090) | STT, `CohereLabs/cohere-transcribe-2.0-vllm` (`cohere`)    |
+| `tts`           | `sensorium-tts-service`             | 8002 | GPU 0 (4090) | Qwen3-TTS-12Hz-1.7B-Base, voice cloning (`children_voice`) |
+| `backend`       | `sensorium-backend`                 | 8888 | CPU          | The API clients talk to; local RAG embeddings              |
+| `image_service` | `sensorium-image-service`           | 8000 | CPU          | CLIP image search                                          |
 
 The services share compose's default network (`sensorium_default`) and reach each other by
 service name, e.g. the backend calls `http://llm:8001`. Each one restarts on its own.
@@ -49,10 +50,10 @@ All state lives under `./.stack/` in the repo checkout and survives `down` and r
 
 | Card | Used by | VRAM |
 | --- | --- | --- |
-| GPU 1, 3090 (default `LLM_GPU_ID=1`) | vLLM (`google/gemma-4-12B-it-qat-w4a16-ct`) | ~7.5 GiB weights + large KV cache (`VLLM_GPU_MEM_UTIL=0.90`) |
+| GPU 1, 3090 (default `LLM_GPU_ID=1`, `STT_GPU_ID=1`) | vLLM LLM (`google/gemma-4-12B-it-qat-w4a16-ct`) + vLLM STT (`CohereLabs/cohere-transcribe-2.0-vllm`) | LLM `0.55` (~13.2 GB) + STT `0.30` (~7.2 GB) = **~20.4 / 24 GB** |
 | GPU 0, 4090 (default `TTS_GPU_ID=0`) | TTS, the desktop, Unity | TTS ~5 GB, desktop ~0.1 GB, **~19 GB left for Unity** |
 
-The NVIDIA setup always uses **both GPUs** by default: GPU 1 is dedicated to vLLM (`google/gemma-4-12B-it-qat-w4a16-ct`) and GPU 0 runs Qwen3-TTS alongside the display/Unity. *(If you ever need to test temporarily on a single 24 GB card, you can override `LLM_GPU_ID=0 TTS_GPU_ID=0 VLLM_GPU_MEM_UTIL=0.55`.)*
+The NVIDIA setup always uses **both GPUs** by default: GPU 1 hosts both vLLM servers (Gemma 4 12B W4A16 + Cohere Transcribe 2) and GPU 0 runs Qwen3-TTS alongside the display/Unity.
 
 ## 1. Prerequisites
 
@@ -132,8 +133,9 @@ docker compose -f docker-compose.gpu.yml down              # stop; .stack/ is ke
 
 The vLLM flags are in the `llm` service's `command`:
 
-- `--gpu-memory-utilization ${VLLM_GPU_MEM_UTIL:-0.90}`: defaults to `0.90` on dedicated GPU 1
-  in both `docker-compose.gpu.yml` and `docker-compose.yml --profile gpu`.
+- `--gpu-memory-utilization ${VLLM_GPU_MEM_UTIL:-0.55}` for `llm` and `${STT_GPU_MEM_UTIL:-0.30}`
+  for `stt`: lets Gemma 4 12B W4A16 (~7.5 GB weights) and Cohere Transcribe 2 (~4–5 GB weights)
+  co-locate cleanly on GPU 1 (`0.55 + 0.30 = 0.85` of 24 GB) while leaving GPU 0 free for TTS and Unity.
 - `--max-model-len 16384`: longest request (prompt + answer). Lower it if vLLM can't fit
   its KV cache on smaller cards.
 - `--max-num-seqs 8`: concurrent requests.
@@ -175,6 +177,7 @@ hardware:
 | `image_service` | `8001` → `8000` | `http://image_service:8000` | CLIP image search (host port `8001` keeps host port `8000` free for the host LLM) |
 | `qdrant` | `6333`, `6334` | `http://qdrant:6333` | Vector database (`museum_text`, `clip`) |
 | `llm` (`--profile gpu`) | `8000` → `8001` | `http://llm:8001` (NVIDIA Docker) or `http://host.docker.internal:8000` (macOS MLX) | `google/gemma-4-12B-it-qat-w4a16-ct` on NVIDIA CUDA; `mlx-community/gemma-4-12B-it-4bit` on macOS MLX |
+| `stt` (`--profile gpu` / `scripts/mac_stt.sh`) | `8003` | `http://stt:8003` (NVIDIA Docker) or `http://host.docker.internal:8003` (macOS MLX) | `CohereLabs/cohere-transcribe-2.0-vllm` on NVIDIA CUDA; `mlx-community/cohere-transcribe-2.0-8bit` on macOS MLX (or set `STT_BACKEND=local` for `faster-whisper`) |
 | `tts` (`tts_service`) | `8002` | `http://tts:8002` (NVIDIA Docker) or `http://host.docker.internal:8002` (macOS MLX) | Dual-engine `Qwen3-TTS` server (`mlx-audio` on macOS, `qwen-tts` on CUDA) |
 
 ### 1. Prerequisites
@@ -209,7 +212,7 @@ Then configure LLM and TTS in `.env`:
   `/v1/chat/completions` automatically. Inside Docker, use `host.docker.internal` (not
   `localhost`) to reach services running on the host.
 
-**For macOS (Apple Silicon — MLX Gemma 4 on `:8000` + MLX Qwen3-TTS on `:8002`):**
+**For macOS (Apple Silicon — MLX Gemma 4 on `:8000` + MLX Qwen3-TTS on `:8002` + MLX Cohere Transcribe 2 on `:8003`):**
 
 ```env
 LLM_API_URL=http://host.docker.internal:8000
@@ -220,13 +223,19 @@ LLM_MAX_TOKENS=150
 
 EMBEDDING_BACKEND=local
 
+STT_BACKEND=remote
+STT_API_URL=http://host.docker.internal:8003
+STT_MODEL=cohere
+STT_RESPONSE_FORMAT=json
+
 TTS_BACKEND=remote
 TTS_API_URL=http://host.docker.internal:8002
 TTS_MODEL=qwen3-tts
+TTS_DEFAULT_VOICE=children_voice
 TTS_TIMEOUT=120
 ```
 
-**For Linux with NVIDIA Dual-GPU (CUDA `vllm` Gemma 4 on GPU 1 + `qwen-tts` on GPU 0 via `--profile gpu`):**
+**For Linux with NVIDIA Dual-GPU (CUDA `vllm` Gemma 4 + Cohere Transcribe 2 STT on GPU 1, `qwen-tts` on GPU 0 via `--profile gpu`):**
 
 ```env
 LLM_API_URL=http://llm:8001
@@ -235,6 +244,11 @@ LITELLM_API_KEY=
 LLM_MAX_TOKENS=150
 
 EMBEDDING_BACKEND=local
+
+STT_BACKEND=remote
+STT_API_URL=http://stt:8003
+STT_MODEL=cohere
+STT_RESPONSE_FORMAT=json
 
 TTS_BACKEND=remote
 TTS_API_URL=http://tts:8002
@@ -258,15 +272,20 @@ TTS_TIMEOUT=120
    ```bash
    bash scripts/mac_tts.sh
    ```
-3. Build and start the Docker containers (`backend`, `qdrant`, `image_service`):
+3. Start the native MLX Cohere Transcribe 2 STT server in a third terminal (reuses
+   `tts_service/.venv`, serves `mlx-community/cohere-transcribe-2.0-8bit` on port `8003`):
+   ```bash
+   bash scripts/mac_stt.sh
+   ```
+4. Build and start the Docker containers (`backend`, `qdrant`, `image_service`):
    ```bash
    docker compose up -d --build
    ```
 
 #### On Linux with NVIDIA Dual-GPU
 
-Both NVIDIA Compose stacks use **GPU 1** for `google/gemma-4-12B-it-qat-w4a16-ct` (`0.90` VRAM)
-and **GPU 0** for `Qwen3-TTS` (~5 GB VRAM):
+Both NVIDIA Compose stacks use **GPU 1** for `google/gemma-4-12B-it-qat-w4a16-ct` (`0.55` VRAM)
++ `CohereLabs/cohere-transcribe-2.0-vllm` (`0.30` VRAM) and **GPU 0** for `Qwen3-TTS` (~5 GB VRAM):
 
 - **Online / dev stack (`docker-compose.yml --profile gpu`):**
   ```bash

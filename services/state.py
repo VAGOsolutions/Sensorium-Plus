@@ -80,7 +80,8 @@ def initialize_speech_service() -> Optional[SpeechService]:
                 stt_client = RemoteSTTClient(
                     endpoint_url=stt_url,
                     api_key=os.getenv("STT_API_KEY") or os.getenv("SPEECH_API_KEY"),
-                    model=os.getenv("STT_MODEL", "Systran/faster-whisper-large-v3"),
+                    model=os.getenv("STT_MODEL", "cohere"),
+                    response_format=os.getenv("STT_RESPONSE_FORMAT", "json"),
                 )
 
         if tts_backend == "remote":

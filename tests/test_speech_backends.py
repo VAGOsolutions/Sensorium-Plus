@@ -126,6 +126,37 @@ def test_remote_stt_client_parses_verbose_json(monkeypatch):
     assert result["segments"][0]["text"] == "hello"
 
 
+def test_remote_stt_client_falls_back_from_verbose_json_to_json(monkeypatch):
+    formats_seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body_text = request.content.decode("utf-8", errors="ignore")
+        if "verbose_json" in body_text:
+            formats_seen.append("verbose_json")
+            return httpx.Response(400, text="Currently do not support verbose_json for cohere")
+        formats_seen.append("json")
+        return httpx.Response(200, json={"text": "  Hallo Museum  "})
+
+    transport = httpx.MockTransport(handler)
+    orig_client = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client",
+        lambda *a, **k: orig_client(transport=transport, timeout=k.get("timeout")),
+    )
+
+    client = RemoteSTTClient(endpoint_url="http://stt:8003", model="cohere", response_format="verbose_json")
+    r1 = client.transcribe(b"audiobytes", language="de")
+    assert r1["text"] == "Hallo Museum"
+    assert r1["language"] == "de"
+    assert r1["segments"] == []
+    assert formats_seen == ["verbose_json", "json"]
+
+    # Subsequent call should go straight to json without another 400 round-trip.
+    r2 = client.transcribe(b"audiobytes", language="de")
+    assert r2["text"] == "Hallo Museum"
+    assert formats_seen == ["verbose_json", "json", "json"]
+
+
 def test_remote_tts_client_builds_openai_body(monkeypatch):
     import json
     captured = {}

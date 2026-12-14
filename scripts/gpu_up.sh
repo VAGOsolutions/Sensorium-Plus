@@ -17,8 +17,8 @@ docker compose -f docker-compose.gpu.yml up -d
 
 cat <<'EOF'
 
-Started. The LLM takes 1-3 minutes to load; follow it with
-  docker compose -f docker-compose.gpu.yml logs -f llm tts
+Started. The LLM and Cohere STT take 1-3 minutes to load; follow them with
+  docker compose -f docker-compose.gpu.yml logs -f llm stt tts
 Ready when all five models report "up":
   curl -s localhost:8888/health/models
 Demo UI: http://localhost:8888/static/index.html

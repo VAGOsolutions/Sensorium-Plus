@@ -27,14 +27,19 @@ class RemoteSTTClient:
         endpoint_url: str,
         api_key: Optional[str] = None,
         model: str = "Systran/faster-whisper-large-v3",
+        response_format: str = "verbose_json",
         timeout: float = 120.0,
     ):
         self.base_url = endpoint_url.rstrip("/")
         self.transcribe_endpoint = f"{self.base_url}/v1/audio/transcriptions"
         self.api_key = api_key
         self.model = model
+        self.response_format = response_format
         self.timeout = timeout
-        logger.info(f"Initialized Remote STT client: {self.base_url} (model={model})")
+        logger.info(
+            f"Initialized Remote STT client: {self.base_url} "
+            f"(model={model}, response_format={response_format})"
+        )
 
     def _headers(self) -> dict:
         return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
@@ -44,8 +49,10 @@ class RemoteSTTClient:
 
         Returns dict with: text, language, language_probability, duration, segments.
         Fields not provided by the endpoint degrade gracefully (None / []).
+        Automatically falls back from verbose_json to json for vLLM ASR models
+        (such as Cohere Transcribe 2) that only support response_format="json".
         """
-        data = {"model": self.model, "response_format": "verbose_json"}
+        data = {"model": self.model, "response_format": self.response_format}
         if language:
             data["language"] = language
 
@@ -58,6 +65,23 @@ class RemoteSTTClient:
                 data=data,
                 files=files,
             )
+            if (
+                response.status_code == 400
+                and self.response_format == "verbose_json"
+                and "verbose_json" in response.text.lower()
+            ):
+                logger.info(
+                    f"Remote STT model '{self.model}' does not support verbose_json — "
+                    "falling back to response_format='json'"
+                )
+                self.response_format = "json"
+                data["response_format"] = "json"
+                response = client.post(
+                    self.transcribe_endpoint,
+                    headers=self._headers(),
+                    data=data,
+                    files={"file": ("audio.wav", audio_bytes, "application/octet-stream")},
+                )
 
         if response.status_code != 200:
             msg = f"Remote STT error: {response.status_code} - {response.text[:200]}"
