@@ -52,7 +52,8 @@ Audience profiles: `children` · `students` · `adults` · `experts` (each adapt
 
 ## Quick Start
 
-For complete setup instructions across all three hardware profiles (Production Dual-GPU, macOS Apple Silicon / MLX, and Single NVIDIA GPU), see **[DEPLOY.md](./DEPLOY.md)**.
+- **Production Dual-GPU (offline):** see **[DEPLOY.md](./DEPLOY.md)** (`bash scripts/gpu_up.sh`)
+- **Local Development (macOS Apple Silicon MLX / Linux Dev Compose):** see **[dev-deploy.md](./dev-deploy.md)**
 
 ### macOS (Apple Silicon / MLX)
 
@@ -118,7 +119,8 @@ static/               # Demo web UI (conversation + service health panel)
 docs/                 # Unity integration guide + backend onboarding
 docker-compose.yml    # Standard stack (macOS host MLX or Linux --profile gpu)
 docker-compose.gpu.yml # Full offline dual-GPU production stack
-DEPLOY.md             # Detailed deployment & troubleshooting guide
+DEPLOY.md             # Production Dual-GPU deployment guide (docker-compose.gpu.yml)
+dev-deploy.md         # Local development deployment guide (macOS MLX & Linux dev compose)
 ```
 
 ## API Usage
