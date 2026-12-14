@@ -147,7 +147,7 @@ services:
       - ./.stack/cache:/app/.cache
       - ./.stack/db:/app/db
       - ./.stack/logs:/app/logs
-    depends_on: [qdrant]
+    depends_on: [qdrant, llm, stt, tts, image_service]
     restart: unless-stopped
 
   image_service:
