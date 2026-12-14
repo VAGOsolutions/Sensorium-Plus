@@ -14,16 +14,15 @@ _NO_NATIVE_TOOLS_URLS: set[str] = set()
 
 _JSON_OBJECT_RE = re.compile(r"\{[^{}]*\}", re.DOTALL)
 
-# Fast pre-filter: only spend an LLM routing call when the user either asks for
-# a visual/photo or mentions a known museum exhibit. Saves 1-2s on greetings,
-# follow-ups, personal chatter, and off-topic questions.
+# Fast pre-filter: only spend an extra LLM routing call when the visitor asks
+# to see/view an image or asks how an exhibit looks. General questions about an
+# exhibit ("Was ist, wenn der Roboter Fehler macht?") skip this call completely,
+# saving ~2-3s before the main chat LLM starts.
 _IMAGE_INTENT_PREFILTER_RE = re.compile(
     r"\b("
     r"bild|bilder|foto|fotos|photo|photos|picture|pictures|abbildung|ansicht|"
-    r"zeig\w*|aussieh\w*|aussehen|schau\w*|"
-    r"rhino|robot\w*|synchrotron|beschleuniger|accelerator|teilchen|ameca|"
-    r"exponat\w*|ausstellungsst\w*"
-    r")\b",
+    r"zeig\w*|aussieh\w*|aussehen|schau\w*"
+    r")\b|\bsieh(?:t|st)\b.*\baus\b",
     re.IGNORECASE,
 )
 

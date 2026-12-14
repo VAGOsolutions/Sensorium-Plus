@@ -1149,73 +1149,55 @@
 
     stopAudioBtn.addEventListener('click', stopAudio);
 
-    // ── Voice pipeline (mic -> STT -> LLM -> TTS) ─
+    // ── Voice pipeline (fast split flow: STT -> streaming LLM -> sentence TTS) ─
     async function sendAudio(blob) {
-      const audience = document.getElementById('audience').value;
-      const rag = document.getElementById('rag').checked;
       const language = document.getElementById('language').value;
 
       const formData = new FormData();
       formData.append('audio', blob, 'recording.webm');
-      formData.append('audience', audience);
-      formData.append('rag', rag);
-      formData.append('language', language);
+      if (language) formData.append('language', language);
 
-      if (conversationMessages.length > 0) {
-        formData.append('conversation_history', JSON.stringify(conversationMessages));
-      }
-
-      setStatus('processing', 'Verarbeite Sprache...');
+      setStatus('processing', 'Erkenne Sprache...');
       setPipelineStep('stt');
       addProcessingIndicator('Sprache wird erkannt (STT)...');
       setInputsDisabled(true);
 
       try {
-        const res = await fetch(`${API}/chat/voice`, { method: 'POST', body: formData });
+        const sttRes = await fetch(`${API}/speech/transcribe`, { method: 'POST', body: formData });
         removeProcessingIndicator();
 
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.detail || `Server Error ${res.status}`);
+        if (!sttRes.ok) {
+          const err = await sttRes.json().catch(() => ({}));
+          throw new Error(err.detail || `STT Error ${sttRes.status}`);
         }
 
-        const data = await res.json();
-
-        const langLabel = data.user_language === 'de' ? 'Deutsch' : data.user_language === 'en' ? 'English' : data.user_language;
-        addMessage('user', data.user_text, null, `<span>STT: ${langLabel}</span>`);
-        conversationMessages.push({ role: 'user', content: data.user_text });
-
-        const imgCount = Array.isArray(data.images) ? data.images.length : 0;
-        const imgMeta = imgCount > 0 ? ` &middot; <span>${imgCount} Bild${imgCount > 1 ? 'er' : ''}</span>` : '';
-        const voiceMeta = `<span>Stimme: ${data.tts_voice || '—'}</span>${imgMeta}`;
-        addMessage('owl', data.response_text, data.audio_base64, voiceMeta, data.images);
-        conversationMessages.push({ role: 'assistant', content: data.response_text });
-
-        setPipelineStep('done');
-        if (data.audio_base64) {
-          playAudio(data.audio_base64);
+        const sttData = await sttRes.json();
+        const userText = (sttData.text || '').trim();
+        if (!userText) {
+          throw new Error('Keine Sprache erkannt');
         }
 
-        setStatus('ok', 'Bereit');
-        setTimeout(() => setPipelineStep(null), 2000);
+        const langLabel = sttData.language === 'de' ? 'Deutsch' : sttData.language === 'en' ? 'English' : (sttData.language || '—');
+        // Immediately hand off transcribed text to the streaming LLM + sentence-TTS flow
+        // so the visitor sees their transcript and streaming answer right away.
+        await sendText(userText, `<span>STT: ${langLabel}</span>`);
       } catch (e) {
         removeProcessingIndicator();
         setPipelineStep(null);
         setStatus('error', `Fehler: ${e.message}`);
         console.error('Voice pipeline error:', e);
-      } finally {
         setInputsDisabled(false);
       }
     }
 
     // ── Text chat (streaming + TTS) ────────────────
-    async function sendText(text) {
+    async function sendText(text, userMeta = null) {
       if (!text.trim()) return;
 
       const audience = document.getElementById('audience').value;
       const rag = document.getElementById('rag').checked;
 
-      addMessage('user', text);
+      addMessage('user', text, null, userMeta);
       conversationMessages.push({ role: 'user', content: text });
 
       setStatus('processing', 'Die Eule denkt nach...');

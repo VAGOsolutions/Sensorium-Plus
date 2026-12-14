@@ -36,6 +36,7 @@ class RemoteSTTClient:
         self.model = model
         self.response_format = response_format
         self.timeout = timeout
+        self._client: Optional[httpx.Client] = None
         logger.info(
             f"Initialized Remote STT client: {self.base_url} "
             f"(model={model}, response_format={response_format})"
@@ -43,6 +44,11 @@ class RemoteSTTClient:
 
     def _headers(self) -> dict:
         return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+
+    def _get_client(self) -> httpx.Client:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.Client(timeout=self.timeout)
+        return self._client
 
     def transcribe(self, audio_bytes: bytes, language: Optional[str] = None) -> dict:
         """Transcribe audio, returning the same shape as SpeechService.transcribe.
@@ -58,30 +64,30 @@ class RemoteSTTClient:
 
         files = {"file": ("audio.wav", audio_bytes, "application/octet-stream")}
 
-        with httpx.Client(timeout=self.timeout) as client:
+        client = self._get_client()
+        response = client.post(
+            self.transcribe_endpoint,
+            headers=self._headers(),
+            data=data,
+            files=files,
+        )
+        if (
+            response.status_code == 400
+            and self.response_format == "verbose_json"
+            and "verbose_json" in response.text.lower()
+        ):
+            logger.info(
+                f"Remote STT model '{self.model}' does not support verbose_json — "
+                "falling back to response_format='json'"
+            )
+            self.response_format = "json"
+            data["response_format"] = "json"
             response = client.post(
                 self.transcribe_endpoint,
                 headers=self._headers(),
                 data=data,
-                files=files,
+                files={"file": ("audio.wav", audio_bytes, "application/octet-stream")},
             )
-            if (
-                response.status_code == 400
-                and self.response_format == "verbose_json"
-                and "verbose_json" in response.text.lower()
-            ):
-                logger.info(
-                    f"Remote STT model '{self.model}' does not support verbose_json — "
-                    "falling back to response_format='json'"
-                )
-                self.response_format = "json"
-                data["response_format"] = "json"
-                response = client.post(
-                    self.transcribe_endpoint,
-                    headers=self._headers(),
-                    data=data,
-                    files={"file": ("audio.wav", audio_bytes, "application/octet-stream")},
-                )
 
         if response.status_code != 200:
             msg = f"Remote STT error: {response.status_code} - {response.text[:200]}"

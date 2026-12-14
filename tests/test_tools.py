@@ -80,8 +80,11 @@ async def test_detect_image_intent_json_fallback_returns_none_for_null(monkeypat
 
 def test_should_check_image_intent_prefilter():
     assert tools.should_check_image_intent("Zeige mir ein Bild von Rhino!")
-    assert tools.should_check_image_intent("Was macht das Synchrotron?")
     assert tools.should_check_image_intent("Wie sieht der Roboter aus?")
+    assert tools.should_check_image_intent("Hast du ein Foto vom Synchrotron?")
+    # Non-visual questions about exhibits must NOT pay the extra 2-3s LLM routing call.
+    assert not tools.should_check_image_intent("Was ist, wenn der Roboter Fehler macht?")
+    assert not tools.should_check_image_intent("Was macht das Synchrotron?")
     assert not tools.should_check_image_intent("Hallo!")
     assert not tools.should_check_image_intent("Danke!")
     assert not tools.should_check_image_intent("Merke dir meinen Namen: Lucas")

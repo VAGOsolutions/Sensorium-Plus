@@ -22,7 +22,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-async def generate_stream(request: ChatRequest, app_state: AppState):
+async def generate_stream(
+    request: ChatRequest,
+    app_state: AppState,
+    skip_image_detection: bool = False,
+):
     session_id = str(uuid.uuid4())
     start_time = time.time()
     interaction_logger = get_interaction_logger()
@@ -30,49 +34,78 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
     logger.info(f"[{session_id}] Using RunPod model endpoint")
     logger.info(f"Using audience profile: {request.audience}")
 
-    # Tool-calling pre-step: image event is emitted BEFORE text chunks so
-    # the client can display it while the LLM is still streaming the reply.
     last_user = next(
         (m for m in reversed(request.messages) if m.role == "user"),
         None,
     ) if request.messages else None
-    if last_user:
+
+    # Run pre-LLM I/O concurrently (image-intent routing, session history load,
+    # and non-blocking RAG embedding/Qdrant search) so none stalls the others.
+    async def _run_image_step():
+        if skip_image_detection or not last_user:
+            return None, None
         try:
             search_query = await detect_image_intent(
                 last_user.content, app_state, audience=request.audience
             )
             if search_query:
-                images, image_context = await execute_image_search(
-                    search_query, app_state, top_k=1
-                )
-                if images and image_context:
-                    img = images[0]
-                    image_event = {
-                        "image": {
-                            "filename": img.get("filename"),
-                            "image_base64": img.get("image_base64"),
-                            "description": img.get("description"),
-                            "score": img.get("score"),
-                            "keywords": img.get("keywords", []),
-                        }
-                    }
-                    yield f"data: {json.dumps(image_event)}\n\n"
-                    request.messages = [Message(role="system", content=image_context)] + list(request.messages)
-                    logger.info(
-                        f"Stream tool calling: image emitted ({img.get('filename')}) "
-                        f"and context injected"
-                    )
+                return await execute_image_search(search_query, app_state, top_k=1)
         except Exception as e:
             logger.warning(f"Stream tool calling failed, continuing without: {e}")
+        return None, None
 
-    history_messages = []
-    if request.session_id:
+    async def _run_history_step():
+        if not request.session_id:
+            return []
         svc: SessionService = app_state.session_service
         if not await svc.session_exists(request.session_id):
             await svc.create_session(request.session_id, request.audience)
             logger.info(f"Created new session: {request.session_id}")
-        history_messages = await svc.get_history(request.session_id)
-        logger.info(f"Loaded {len(history_messages)} history messages for session {request.session_id}")
+        hist = await svc.get_history(request.session_id)
+        logger.info(f"Loaded {len(hist)} history messages for session {request.session_id}")
+        return hist
+
+    async def _run_rag_step():
+        if not request.rag or not last_user:
+            return []
+        logger.info(f"[{session_id}] Searching for RAG context: {last_user.content}")
+        try:
+            return await asyncio.to_thread(
+                search_documents,
+                query=last_user.content,
+                vector_store=app_state.vector_store,
+                embedding_model=app_state.embedding_model,
+                audience_profile=request.audience,
+                n_results=app_state.rag_n_results,
+                score_threshold=app_state.rag_score_threshold,
+            )
+        except Exception as e:
+            logger.error(f"RAG search failed: {e}. Continuing without RAG context.")
+            return []
+
+    (images, image_context), history_messages, retrieved_docs = await asyncio.gather(
+        _run_image_step(),
+        _run_history_step(),
+        _run_rag_step(),
+    )
+
+    if images and image_context:
+        img = images[0]
+        image_event = {
+            "image": {
+                "filename": img.get("filename"),
+                "image_base64": img.get("image_base64"),
+                "description": img.get("description"),
+                "score": img.get("score"),
+                "keywords": img.get("keywords", []),
+            }
+        }
+        yield f"data: {json.dumps(image_event)}\n\n"
+        request.messages = [Message(role="system", content=image_context)] + list(request.messages)
+        logger.info(
+            f"Stream tool calling: image emitted ({img.get('filename')}) "
+            f"and context injected"
+        )
 
     few_shot_messages = app_state.few_shot_cache.get(request.audience, [])
     logger.info(f"Using {len(few_shot_messages)} cached few-shot messages for {request.audience} profile")
@@ -121,33 +154,12 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
     system_message = {"role": "system", "content": system_content}
 
     rag_context = ""
-    retrieved_docs = []
-    if request.rag:
-        user_messages = [msg for msg in request.messages if msg.role == "user"]
-        if user_messages:
-            last_user_message = user_messages[-1].content
-            logger.info(f"[{session_id}] Searching for RAG context: {last_user_message}")
-
-            try:
-                retrieved_docs = search_documents(
-                    query=last_user_message,
-                    vector_store=app_state.vector_store,
-                    embedding_model=app_state.embedding_model,
-                    audience_profile=request.audience,
-                    n_results=app_state.rag_n_results,
-                    score_threshold=app_state.rag_score_threshold,
-                )
-
-                if retrieved_docs:
-                    context_parts = []
-                    for i, doc in enumerate(retrieved_docs, 1):
-                        context_parts.append(f"Reference {i}: {doc['content']}")
-                    rag_context = "\n\n".join(context_parts)
-                    logger.info(f"Added RAG context with {len(retrieved_docs)} documents")
-                else:
-                    logger.info("No relevant documents found for RAG context")
-            except Exception as e:
-                logger.error(f"RAG search failed: {e}. Continuing without RAG context.")
+    if retrieved_docs:
+        context_parts = [f"Reference {i}: {doc['content']}" for i, doc in enumerate(retrieved_docs, 1)]
+        rag_context = "\n\n".join(context_parts)
+        logger.info(f"Added RAG context with {len(retrieved_docs)} documents")
+    elif request.rag and last_user:
+        logger.info("No relevant documents found for RAG context")
 
     # Qwen3.5 enforces exactly one system message at the beginning. Combine
     # audience prompt + RAG context + any caller-injected system messages.
@@ -403,14 +415,20 @@ async def generate_stream(request: ChatRequest, app_state: AppState):
         yield f"data: {json.dumps({'error': error_msg, 'error_type': 'runpod_error'})}\n\n"
 
 
-async def generate_full_response(chat_request: ChatRequest, app_state: AppState) -> str:
+async def generate_full_response(
+    chat_request: ChatRequest,
+    app_state: AppState,
+    skip_image_detection: bool = False,
+) -> str:
     """
     Generate a complete (non-streaming) LLM response.
     Collects all streamed chunks into a single string.
     Used by the voice pipeline where we need the full text before TTS.
     """
     full_text = ""
-    async for chunk in generate_stream(chat_request, app_state):
+    async for chunk in generate_stream(
+        chat_request, app_state, skip_image_detection=skip_image_detection
+    ):
         if chunk.startswith("data: "):
             try:
                 data = json.loads(chunk[6:].strip())
@@ -557,7 +575,9 @@ async def chat_voice(
     )
 
     try:
-        llm_response = await generate_full_response(chat_request, state)
+        llm_response = await generate_full_response(
+            chat_request, state, skip_image_detection=True
+        )
     except Exception as e:
         logger.error(f"Voice pipeline LLM failed: {e}")
         raise HTTPException(status_code=500, detail=f"Chat generation failed: {str(e)}")
