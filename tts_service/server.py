@@ -20,6 +20,10 @@ import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+# Allow unsupported PyTorch MPS ops (e.g. certain audio/STFT kernels) to fall back
+# cleanly to CPU instead of crashing on Apple Silicon. Must be set before importing torch.
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
 import wave
 import soundfile as sf
 import numpy as np
@@ -33,12 +37,61 @@ from qwen_tts import Qwen3TTSModel
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("tts_service")
 
+def _resolve_device() -> str:
+    requested = os.getenv("TTS_DEVICE", "auto").strip().lower()
+    if requested and requested != "auto":
+        return requested
+    if torch.cuda.is_available():
+        return "cuda:0"
+    if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def _resolve_dtype(device: str) -> torch.dtype:
+    mapping = {
+        "bfloat16": torch.bfloat16,
+        "bf16": torch.bfloat16,
+        "float16": torch.float16,
+        "fp16": torch.float16,
+        "float32": torch.float32,
+        "fp32": torch.float32,
+    }
+    requested = os.getenv("TTS_DTYPE", "").strip().lower()
+    if requested in mapping:
+        return mapping[requested]
+    return torch.bfloat16
+
+
+def _resolve_voices_dir() -> Path:
+    env_dir = os.getenv("VOICES_DIR")
+    if env_dir:
+        return Path(env_dir)
+    docker_dir = Path("/app/voices")
+    if docker_dir.is_dir():
+        return docker_dir
+    return Path(__file__).resolve().parent / "voices"
+
+
 MODEL_ID = os.getenv("TTS_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-Base")
 LANGUAGE = os.getenv("TTS_LANGUAGE", "german")
-DEVICE = os.getenv("TTS_DEVICE", "cuda:0")
-VOICES_DIR = Path(os.getenv("VOICES_DIR", "/app/voices"))
-# Requests naming an unknown voice (e.g. the backend's edge-tts defaults) get this one.
+DEVICE = _resolve_device()
+DTYPE = _resolve_dtype(DEVICE)
+VOICES_DIR = _resolve_voices_dir()
+# Requests naming an unknown voice get this one.
 DEFAULT_VOICE = os.getenv("TTS_DEFAULT_VOICE", "children_voice")
+
+# Map backend audience names and legacy edge-tts defaults to local voice files.
+VOICE_ALIASES = {
+    "children": "children_voice",
+    "de-DE-AmalaNeural": "children_voice",
+    "students": "student_voice_david",
+    "de-DE-KatjaNeural": "student_voice_david",
+    "adults": "adult_voice_daryoush",
+    "de-DE-ConradNeural": "adult_voice_daryoush",
+    "experts": "adult_voice_daryoush",
+    "de-DE-KillianNeural": "adult_voice_daryoush",
+}
 
 MEDIA_TYPES = {"mp3": "audio/mpeg", "wav": "audio/wav"}
 
@@ -69,9 +122,9 @@ async def lifespan(app: FastAPI):
     # Resolve to a local snapshot first: with HF_HUB_OFFLINE=1 this is a cache lookup,
     # and a local path keeps qwen-tts from fetching speech_tokenizer/ from the hub again.
     path = snapshot_download(MODEL_ID)
-    logger.info(f"Loading {MODEL_ID} on {DEVICE}")
+    logger.info(f"Loading {MODEL_ID} on {DEVICE} (dtype={DTYPE})")
     model = Qwen3TTSModel.from_pretrained(
-        path, device_map=DEVICE, dtype=torch.bfloat16, attn_implementation="sdpa"
+        path, device_map=DEVICE, dtype=DTYPE, attn_implementation="sdpa"
     )
     voices = load_voices(model)
     if not voices:
@@ -121,9 +174,10 @@ async def speech(req: SpeechRequest):
     if fmt not in MEDIA_TYPES:
         raise HTTPException(status_code=400, detail=f"response_format must be one of {list(MEDIA_TYPES)}")
 
-    voice = req.voice if req.voice in app.state.voices else app.state.default_voice
+    requested_voice = VOICE_ALIASES.get(req.voice, req.voice)
+    voice = requested_voice if requested_voice in app.state.voices else app.state.default_voice
     if req.voice and voice != req.voice:
-        logger.info(f"Unknown voice '{req.voice}', using '{voice}'")
+        logger.info(f"Mapped voice '{req.voice}' -> '{voice}'")
 
     async with app.state.lock:
         wavs, sr = await asyncio.to_thread(

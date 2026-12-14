@@ -15,6 +15,10 @@ services:
       # Override host-oriented values from .env with in-network addresses.
       - QDRANT_URL=http://qdrant:6333
       - IMAGE_SERVICE_URL=http://image_service:8000
+      - TTS_BACKEND=${TTS_BACKEND:-remote}
+      - TTS_API_URL=${TTS_API_URL:-http://host.docker.internal:8002}
+      - TTS_MODEL=${TTS_MODEL:-qwen3-tts}
+      - TTS_TIMEOUT=${TTS_TIMEOUT:-120}
       - HOST=0.0.0.0
       - PORT=8888
       - SENSORIUM_DB_PATH=/app/db/sensorium.db
@@ -28,6 +32,34 @@ services:
     depends_on:
       qdrant:
         condition: service_started
+    networks:
+      - sensorium_net
+    restart: unless-stopped
+
+  # NVIDIA GPU TTS container (activate with: docker compose --profile gpu up -d).
+  # On macOS (Apple Silicon), run tts_service natively with MPS via scripts/mac_tts.sh
+  # because Docker Desktop Linux VMs cannot access Apple Metal/MPS GPUs.
+  tts:
+    profiles: ["gpu"]
+    build: ./tts_service
+    container_name: sensorium-tts-service
+    ports:
+      - "8002:8002"
+    environment:
+      - TTS_MODEL=Qwen/Qwen3-TTS-12Hz-1.7B-Base
+      - TTS_LANGUAGE=german
+      - TTS_DEVICE=cuda:0
+      - TTS_DEFAULT_VOICE=${TTS_VOICE:-children_voice}
+    volumes:
+      - tts_cache:/root/.cache
+      - ./tts_service/voices:/app/voices:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     networks:
       - sensorium_net
     restart: unless-stopped
@@ -71,6 +103,7 @@ volumes:
   backend_data:
   sensorium_db:
   image_service_cache:
+  tts_cache:
 
 networks:
   sensorium_net:

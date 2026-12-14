@@ -2,8 +2,8 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# sox backs qwen-tts' audio utils; ffmpeg encodes the mp3 the frontend expects.
-RUN apt-get update && apt-get install -y --no-install-recommends sox ffmpeg \
+# sox backs qwen-tts' audio utils; libsndfile1 backs soundfile; ffmpeg encodes mp3.
+RUN apt-get update && apt-get install -y --no-install-recommends sox libsndfile1 ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

@@ -95,6 +95,7 @@ def initialize_speech_service() -> Optional[SpeechService]:
                     api_key=os.getenv("TTS_API_KEY") or os.getenv("SPEECH_API_KEY"),
                     model=os.getenv("TTS_MODEL", "qwen3-tts"),
                     audio_format=os.getenv("TTS_AUDIO_FORMAT", "mp3"),
+                    timeout=float(os.getenv("TTS_TIMEOUT", "300")),
                 )
 
         logger.info(
