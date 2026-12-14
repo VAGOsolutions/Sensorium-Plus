@@ -2,11 +2,11 @@
 
 Sensorium supports three Docker setups depending on the host hardware:
 
-| Setup | Compose file | LLM | TTS (`Qwen3-TTS`) | Best for |
+| Setup | Compose file | LLM (Framework & Model) | TTS (`Qwen3-TTS`) | Best for |
 | --- | --- | --- | --- | --- |
-| **Production Dual-GPU (Linux)** | `docker-compose.gpu.yml` | vLLM on GPU 1 (3090) | Container on GPU 0 (4090) | Production museum machine (fully offline) |
-| **macOS (Apple Silicon / MPS)** | `docker-compose.yml` + `scripts/mac_tts.sh` | Native MLX on host (`:8000`) | Native MPS on host (`:8002`) | Fast local development on Mac |
-| **Single NVIDIA GPU (Linux)** | `docker-compose.yml --profile gpu` | External or host LLM | Container on NVIDIA GPU (`:8002`) | Linux GPU workstation / dev server |
+| **Production Dual-GPU (Linux)** | `docker-compose.gpu.yml` | `vllm/vllm-openai` (CUDA, GPU 1): `Qwen3.8-27B` AWQ INT4 | `qwen-tts` / PyTorch CUDA (GPU 0): `Qwen3-TTS-12Hz-1.7B-Base` | Production museum machine (fully offline) |
+| **macOS (Apple Silicon / MLX)** | `docker-compose.yml` + `scripts/mac_tts.sh` | `vllm serve` (MLX, host `:8000`): `mlx-community/gemma-4-12B-it-4bit` | `mlx-audio` (MLX, host `:8002`): `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-6bit` (~0.28 RTF) | Fast local development on Mac |
+| **Single NVIDIA GPU (Linux)** | `docker-compose.yml --profile gpu` | External or local OpenAI-compatible LLM | `qwen-tts` / PyTorch CUDA container (`:8002`): `Qwen3-TTS-12Hz-1.7B-Base` | Linux GPU workstation / dev server |
 
 ---
 
@@ -149,38 +149,51 @@ The vLLM flags are in the `llm` service's `command`:
 
 ---
 
-## Option B: Standard Docker Compose (`docker-compose.yml`) — macOS (MPS) & Single NVIDIA GPU
+## Option B: Standard Docker Compose (`docker-compose.yml`) — macOS (MLX) & Single NVIDIA GPU
 
 Use `docker-compose.yml` when running the core stack (`backend`, `qdrant`, `image_service`) in
-Docker while accelerating the heavy models on either **Apple Silicon (MPS / MLX)** or a
-**single NVIDIA GPU (CUDA)**.
+Docker while accelerating the LLM and TTS models with the native inference framework for your
+hardware:
 
-> **Why not run `Qwen3-TTS` on CPU inside Docker?**  
-> On CPU, `Qwen/Qwen3-TTS-12Hz-1.7B-Base` takes ~40 s for a single word. On Apple Silicon MPS
-> (`bfloat16`) or NVIDIA CUDA (`bfloat16`), a full sentence synthesizes in **~2–4 s**.
-> Because Docker Desktop on macOS runs containers inside a Linux VM without Apple Metal/MPS
-> passthrough, the GPU-accelerated LLM and TTS services run natively on the Mac host while the
-> Docker backend connects to them over `host.docker.internal`.
+| Platform | LLM Framework & Default Model | TTS Framework & Default Model | Measured TTS Speed |
+| --- | --- | --- | --- |
+| **macOS (Apple Silicon)** | `vllm serve` (MLX) — `mlx-community/gemma-4-12B-it-4bit` | `mlx-audio` (`TTS_ENGINE=mlx`) — `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-6bit` | **~1.1 s / sentence (RTF ~0.28)** |
+| **Linux (NVIDIA GPU)** | `vllm` (CUDA) or external OpenAI-compatible LLM | `qwen-tts` / PyTorch CUDA (`TTS_ENGINE=torch`, `TTS_DEVICE=cuda:0`) — `Qwen/Qwen3-TTS-12Hz-1.7B-Base` (`bfloat16`) | ~2–4 s / sentence |
+
+> **Why do LLM and TTS run natively on macOS instead of inside Docker?**  
+> Docker Desktop on macOS runs containers inside a Linux VM without Apple Metal/MLX/MPS
+> passthrough. Running `Qwen3-TTS` on CPU inside Docker takes ~40 s for a single word, and
+> PyTorch MPS still sits around ~0.78 RTF (~3.8 s/sentence). Running both `gemma-4-12B-it-4bit`
+> and `Qwen3-TTS-12Hz-1.7B-Base-6bit` natively on **MLX** cuts TTS latency to **~1.1 s per
+> sentence (RTF ~0.28)** while the Docker backend reaches them via `host.docker.internal`.
+>
+> **Why sequential LLM → TTS (post-LLM sentence splitting)?**  
+> On single-GPU / Apple Silicon hosts, running MLX LLM and TTS in parallel causes GPU memory
+> bandwidth contention and slows token generation. The demo UI (`static/index.html`) therefore
+> lets the LLM finish streaming at full speed first, then splits the reply into sentences so
+> Sentence 1 starts playing after ~1.1 s while Sentence 2 synthesizes cleanly during playback.
 
 ### Service layout & ports
 
 | Service | Host Port | Internal Address | Notes |
 | --- | --- | --- | --- |
 | `backend` | `8888` | `http://backend:8888` | FastAPI API, STT (`faster-whisper`), local embeddings (`Qwen3-Embedding-0.6B`) |
-| `image_service` | `8001` → `8000` | `http://image_service:8000` | CLIP image search (host port `8001` keeps host port `8000` free for a local LLM) |
+| `image_service` | `8001` → `8000` | `http://image_service:8000` | CLIP image search (host port `8001` keeps host port `8000` free for the host LLM) |
 | `qdrant` | `6333`, `6334` | `http://qdrant:6333` | Vector database (`museum_text`, `clip`) |
-| `tts` (`tts_service`) | `8002` | `http://tts:8002` (NVIDIA) or `http://host.docker.internal:8002` (Mac MPS) | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` voice cloning |
+| `tts` (`tts_service`) | `8002` | `http://tts:8002` (NVIDIA Docker) or `http://host.docker.internal:8002` (macOS MLX) | Dual-engine `Qwen3-TTS` server (`mlx-audio` on macOS, `qwen-tts` on CUDA) |
 
 ### 1. Prerequisites
 
 - **Docker** with Compose v2 (`docker compose version`).
   - On Docker Desktop (macOS), allocate at least **8 GB RAM** (16 GB recommended if running
     additional containers).
-- **[uv](https://docs.astral.sh/uv/)** on the host (for Qdrant snapshot seeding and macOS MPS TTS).
-- **macOS (MPS) only:** `sox` and `ffmpeg` installed via Homebrew:
-  ```bash
-  brew install sox ffmpeg
-  ```
+- **[uv](https://docs.astral.sh/uv/)** on the host (for Qdrant snapshot seeding and macOS MLX TTS).
+- **macOS (Apple Silicon / MLX) only:**
+  - `sox` and `ffmpeg` installed via Homebrew:
+    ```bash
+    brew install sox ffmpeg
+    ```
+  - `vllm` (with MLX backend) installed on the host to serve `mlx-community/gemma-4-12B-it-4bit`.
 - **Linux (NVIDIA GPU) only:** NVIDIA driver + NVIDIA Container Toolkit (`docker run --rm --gpus all ubuntu nvidia-smi -L`).
 
 ### 2. Configure `.env` and `image_service/.env`
@@ -201,13 +214,14 @@ Then configure LLM and TTS in `.env`:
   `/v1/chat/completions` automatically. Inside Docker, use `host.docker.internal` (not
   `localhost`) to reach services running on the host.
 
-**For macOS (Apple Silicon — local MLX LLM on `:8000` + native MPS TTS on `:8002`):**
+**For macOS (Apple Silicon — MLX Gemma 4 on `:8000` + MLX Qwen3-TTS on `:8002`):**
 
 ```env
 LLM_API_URL=http://host.docker.internal:8000
 # MODEL_NAME=mlx-community/Qwen3.8-27B-4bit
 MODEL_NAME=mlx-community/gemma-4-12B-it-4bit
 LITELLM_API_KEY=
+LLM_MAX_TOKENS=150
 
 EMBEDDING_BACKEND=local
 
@@ -217,12 +231,13 @@ TTS_MODEL=qwen3-tts
 TTS_TIMEOUT=120
 ```
 
-**For Linux with a single NVIDIA GPU (TTS running in Docker via `--profile gpu`):**
+**For Linux with a single NVIDIA GPU (CUDA `qwen-tts` container via `--profile gpu`):**
 
 ```env
 LLM_API_URL=https://llm.sklm-factory.de   # or your local/host LLM URL (no /v1)
 MODEL_NAME=<your-model-name>
 LITELLM_API_KEY=<key-if-needed>
+LLM_MAX_TOKENS=150
 
 EMBEDDING_BACKEND=local
 
@@ -234,11 +249,18 @@ TTS_TIMEOUT=120
 
 ### 3. Start the stack
 
-#### On macOS (Apple Silicon / MPS)
+#### On macOS (Apple Silicon / MLX)
 
-1. Make sure your local MLX LLM server is running on port `8000` (if using a local LLM).
-2. Start the native MPS TTS server in a terminal (creates `tts_service/.venv` with Python 3.12
-   on first run, uses `TTS_DEVICE=mps` and `TTS_DTYPE=bfloat16`):
+1. Start the local MLX LLM server on port `8000`:
+   ```bash
+   vllm serve mlx-community/gemma-4-12B-it-4bit \
+     --served-model-name mlx-community/gemma-4-12B-it-4bit \
+     --port 8000
+   ```
+   *(The backend automatically adapts to Gemma 4: applies anti-repetition penalties + `"thought\nthought"` loop recovery, skips Qwen-only `/nothink` prefixes, and falls back to JSON-based image-intent routing automatically if `--enable-auto-tool-choice` is not passed.)*
+2. Start the native MLX TTS server in a second terminal (creates `tts_service/.venv` with
+   Python 3.12 + `tts_service/requirements-mac.txt` on first run, uses `TTS_ENGINE=mlx` and
+   warms up Metal graphs on startup):
    ```bash
    bash scripts/mac_tts.sh
    ```
@@ -249,15 +271,17 @@ TTS_TIMEOUT=120
 
 #### On Linux with NVIDIA GPU
 
-Build and start the full stack including the GPU-accelerated `tts` container:
+Build and start the full stack including the PyTorch/CUDA `tts` container (`tts_service/requirements.txt`):
 
 ```bash
 docker compose --profile gpu up -d --build
 ```
 
-`tts_service/server.py` automatically selects `cuda:0` when CUDA is available (and `mps` on
-macOS). You can override the device or precision via `TTS_DEVICE` and `TTS_DTYPE`
-(`bfloat16`, `float16`, `float32`).
+`tts_service/server.py` automatically selects `TTS_ENGINE=mlx` on macOS (when `mlx-audio` is
+installed) and `TTS_ENGINE=torch` on Linux/NVIDIA (`TTS_DEVICE=cuda:0`, `TTS_DTYPE=bfloat16`).
+Both engines share a dynamic `max_tokens` / `max_new_tokens` cap proportional to input length
+to prevent runaway generations. You can override engine, model, device, or precision via
+`TTS_ENGINE`, `TTS_MODEL`, `TTS_DEVICE`, and `TTS_DTYPE`.
 
 ### 4. Import Qdrant snapshots (first start only)
 
@@ -320,10 +344,10 @@ docker compose down                            # stop stack (volumes stay intact
   docker rm qdrant sensorium-backend sensorium-image-service
   ```
 - **`tts` shows `ConnectError` right after startup:**
-  The TTS server downloads `Qwen/Qwen3-TTS-12Hz-1.7B-Base` (~3.5 GB) into its cache on the
-  very first start and only opens port `8002` once the model and voices are loaded. Follow
-  progress via `docker compose logs -f tts` (Linux GPU) or the terminal running
-  `scripts/mac_tts.sh` (macOS).
+  On first start, the TTS server downloads `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-6bit`
+  (macOS MLX) or `Qwen/Qwen3-TTS-12Hz-1.7B-Base` (Linux CUDA), loads the reference voices,
+  and runs a short warmup before opening port `8002`. Follow progress via
+  `docker compose logs -f tts` (Linux GPU) or the terminal running `scripts/mac_tts.sh` (macOS).
 - **Port `8000` already in use:**
   `image_service` is mapped to host port `8001:8000` specifically to leave port `8000` free
   for a local LLM server on the host. Inside Docker, `backend` still reaches it at
