@@ -39,7 +39,7 @@ services:
       --reasoning-parser gemma4
     environment:
       - HF_HUB_OFFLINE=1
-    shm_size: 2gb
+    shm_size: 8gb
     volumes:
       - ./.stack/cache:/root/.cache
     deploy:
