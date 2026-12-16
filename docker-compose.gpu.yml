@@ -3,12 +3,12 @@
 #
 #   docker compose -f docker-compose.gpu.yml up -d
 #
-# GPU layout (dual-GPU NVIDIA setup):
-# - GPU 1 (LLM_GPU_ID=1 / STT_GPU_ID=1), RTX 3090, headless:
-#     * vLLM LLM (google/gemma-4-12B-it-qat-w4a16-ct, ~7.5 GiB weights, 0.55 util ≈ 13.2 GB)
-#     * vLLM STT (CohereLabs/cohere-transcribe-2.0-vllm, ~4-5 GiB weights, 0.30 util ≈ 7.2 GB)
-#     Combined: ~20.4 / 24 GB (leaves ~3.6 GB headroom; keeps GPU 0 untouched for Unity).
-# - GPU 0 (TTS_GPU_ID=0), RTX 4090, display: Qwen3-TTS (~5 GB), desktop and Unity (~19 GB free).
+# GPU layout (single-GPU NVIDIA setup, RTX 4090 24 GB):
+# - GPU 0 (LLM_GPU_ID=0 / STT_GPU_ID=0 / TTS_GPU_ID=0), RTX 4090 (24 GB):
+#     * vLLM LLM (nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB, ~4 GB weights, 0.41 util ≈ 9.8 GB)
+#     * vLLM STT (CohereLabs/cohere-transcribe-2.0-vllm, ~4-5 GB weights, 0.23 util ≈ 5.5 GB)
+#     * Qwen3-TTS (~5 GB)
+#     Combined: ~20.3 / 24 GB (leaves ~3.7 GB headroom for desktop/CUDA overhead).
 #   Embeddings and CLIP run on the CPU.
 #
 # The services share compose's default network and reach each other by service name
@@ -27,18 +27,15 @@ services:
 
   llm:
     image: vllm/vllm-openai:v0.32.0
-    # Official Google Gemma 4 12B W4A16 QAT checkpoint (compressed-tensors).
-    # Legacy Qwen3.8-27B command kept commented below for reference:
-    #   cyankiwi/Qwen3.8-27B-AWQ-INT4 --served-model-name llm --port 8001 --language-model-only
-    #   --max-model-len 16384 --max-num-seqs 8 --gpu-memory-utilization 0.96
-    #   --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3
+    # NVIDIA Nemotron-3.5-Bolt-E4B-4GB checkpoint (single-GPU RTX 4090 24 GB layout).
     command: >
-      google/gemma-4-12B-it-qat-w4a16-ct
-      --served-model-name google/gemma-4-12B-it-qat-w4a16-ct
+      nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB
+      --served-model-name nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB
       --port 8001
       --max-model-len 16384 --max-num-seqs 8
-      --gpu-memory-utilization ${VLLM_GPU_MEM_UTIL:-0.55}
-      --enable-auto-tool-choice --tool-call-parser gemma4
+      --gpu-memory-utilization ${VLLM_GPU_MEM_UTIL:-0.41}
+      --enable-auto-tool-choice
+      --tool-call-parser gemma4
       --reasoning-parser gemma4
     environment:
       - HF_HUB_OFFLINE=1
@@ -50,7 +47,7 @@ services:
         reservations:
           devices:
             - driver: nvidia
-              device_ids: ["${LLM_GPU_ID:-1}"]  # RTX 3090, headless (LLM + STT)
+              device_ids: ["${LLM_GPU_ID:-0}"]  # RTX 4090 (single GPU: LLM + STT + TTS)
               capabilities: [gpu]
     restart: unless-stopped
 
@@ -69,7 +66,7 @@ services:
       - --max-num-batched-tokens
       - "16384"
       - --gpu-memory-utilization
-      - "${STT_GPU_MEM_UTIL:-0.30}"
+      - "${STT_GPU_MEM_UTIL:-0.23}"
       - --kernel-config
       - '{"ir_op_priority":{"rms_norm":["vllm_c","native"],"fused_add_rms_norm":["vllm_c","native"]}}'
       - --compilation-config
@@ -88,7 +85,7 @@ services:
         reservations:
           devices:
             - driver: nvidia
-              device_ids: ["${STT_GPU_ID:-1}"]  # RTX 3090, headless (shared with LLM)
+              device_ids: ["${STT_GPU_ID:-0}"]  # RTX 4090 (single GPU: LLM + STT + TTS)
               capabilities: [gpu]
     restart: unless-stopped
 
@@ -110,7 +107,7 @@ services:
         reservations:
           devices:
             - driver: nvidia
-              device_ids: ["${TTS_GPU_ID:-0}"]  # RTX 4090, shared with desktop and Unity
+              device_ids: ["${TTS_GPU_ID:-0}"]  # RTX 4090 (single GPU: LLM + STT + TTS)
               capabilities: [gpu]
     restart: unless-stopped
 
@@ -129,7 +126,7 @@ services:
       - IMAGE_SERVICE_URL=http://image_service:8000
       - LLM_API_URL=http://llm:8001
       # - MODEL_NAME=llm
-      - MODEL_NAME=google/gemma-4-12B-it-qat-w4a16-ct
+      - MODEL_NAME=nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB
       - LLM_MAX_TOKENS=150
       - STT_BACKEND=remote
       - STT_API_URL=http://stt:8003

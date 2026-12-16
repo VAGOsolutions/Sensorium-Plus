@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
-# Option A (Production Dual-GPU NVIDIA stack):
+# Option A (Single-GPU NVIDIA stack — RTX 4090 24 GB):
 # Builds local images, ensures GPU images (vLLM LLM + Cohere STT) and HF models
-# are cached, starts ALL services (qdrant, llm, stt, tts, image_service, backend),
-# and seeds Qdrant snapshots if collections are empty.
+# are cached, starts ALL services (qdrant, llm, stt, tts, image_service, backend)
+# on GPU 0, and seeds Qdrant snapshots if collections are empty.
 #
 # Safe to re-run (e.g. after a git pull): unchanged Docker layers use cache,
 # already-downloaded models and populated Qdrant collections are skipped.
 # See DEPLOY.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# Single-GPU defaults (RTX 4090, 24 GB VRAM)
+export LLM_GPU_ID="${LLM_GPU_ID:-0}"
+export STT_GPU_ID="${STT_GPU_ID:-0}"
+export TTS_GPU_ID="${TTS_GPU_ID:-0}"
+export VLLM_GPU_MEM_UTIL="${VLLM_GPU_MEM_UTIL:-0.41}"
+export STT_GPU_MEM_UTIL="${STT_GPU_MEM_UTIL:-0.23}"
 
 # Ensure persistent state directories exist under ./.stack/.
 mkdir -p .stack/cache/huggingface .stack/cache/vllm .stack/qdrant .stack/db .stack/logs .stack/image-logs
@@ -32,12 +39,13 @@ for img in \
   fi
 done
 
-# 3. Pre-fetch all Hugging Face weights (Gemma 4 LLM, Cohere Transcribe 2 STT,
-#    Qwen3-TTS, Qwen3-Embedding, CLIP) so containers can boot with HF_HUB_OFFLINE=1.
+# 3. Pre-fetch all Hugging Face weights (NVIDIA Nemotron-3.5-Bolt-E4B-4GB LLM,
+#    Cohere Transcribe 2 STT, Qwen3-TTS, Qwen3-Embedding, CLIP) so containers
+#    can boot with HF_HUB_OFFLINE=1.
 echo "==> Ensuring all models are cached in ./.stack/cache/huggingface..."
 uv run --no-project --with huggingface_hub --with hf_xet python scripts/download_models.py
 
-# 4. Start the full stack: Qdrant + LLM (GPU 1) + STT (GPU 1) + TTS (GPU 0) + Image Service + Backend.
+# 4. Start the full stack: Qdrant + LLM (GPU 0) + STT (GPU 0) + TTS (GPU 0) + Image Service + Backend.
 echo "==> Starting all services (qdrant, llm, stt, tts, image_service, backend)..."
 docker compose -f docker-compose.gpu.yml up -d qdrant llm stt tts image_service backend
 
@@ -62,9 +70,9 @@ fi
 
 cat <<'EOF'
 
-Started all Option A services:
-  - llm           (GPU 1, :8001) — google/gemma-4-12B-it-qat-w4a16-ct (vLLM)
-  - stt           (GPU 1, :8003) — CohereLabs/cohere-transcribe-2.0-vllm (vLLM)
+Started all Option A services (single GPU 0 — RTX 4090 24 GB):
+  - llm           (GPU 0, :8001) — nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB (vLLM, 0.41 VRAM)
+  - stt           (GPU 0, :8003) — CohereLabs/cohere-transcribe-2.0-vllm (vLLM, 0.23 VRAM)
   - tts           (GPU 0, :8002) — Qwen/Qwen3-TTS-12Hz-1.7B-Base (children_voice)
   - backend       (CPU,   :8888) — FastAPI API + Qwen3-Embedding-0.6B
   - image_service (CPU,   :8000) — CLIP exhibit image search
