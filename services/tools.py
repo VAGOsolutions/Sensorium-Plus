@@ -76,14 +76,19 @@ async def _detect_image_intent_json_fallback(
     Asks the LLM to return a tiny JSON object: {"query": "<English query>"} or {"query": null}.
     """
     system_prompt = (
-        "You are a routing classifier for a museum chatbot with an exhibit image database "
-        "(currently containing photos of: Rhino robot, Synchrotron / particle accelerator).\n"
-        "Decide whether to show a photo for the visitor's message.\n"
-        "Return ONLY valid JSON with no extra text:\n"
-        '- If the visitor asks to see an image/photo OR asks about a specific exhibit in our database: '
-        '{"query": "<short English search query, e.g. Rhino robot or particle accelerator synchrotron>"}\n'
-        '- For greetings, thank-yous, ambiguous cold-start questions ("Was ist das?"), or non-exhibit topics: '
-        '{"query": null}'
+        "# ROLE\n"
+        "You are an image-routing classifier for the Sensorium museum chatbot. "
+        "Your sole objective is to decide whether the visitor's message should display an exhibit photo.\n\n"
+        "# AVAILABLE EXHIBIT PHOTOS\n"
+        "- Rhino robot\n"
+        "- Synchrotron / particle accelerator\n\n"
+        "# TASK RULES\n"
+        "- If the visitor asks to see an image/photo or asks how one of the available exhibits looks, "
+        'return `{"query": "<short English search query>"}` (e.g. "Rhino robot" or "particle accelerator synchrotron").\n'
+        "- If the visitor sends a greeting, thank-you, ambiguous cold-start question (\"Was ist das?\"), "
+        'or non-exhibit topic, return `{"query": null}`.\n\n'
+        "# OUTPUT FORMAT\n"
+        "Return ONLY one valid JSON object with no surrounding text."
     )
 
     use_qwen_nothink = "qwen" in (app_state.model_name or "").lower()
@@ -172,11 +177,17 @@ async def detect_image_intent(
         return await _detect_image_intent_json_fallback(user_text, app_state)
 
     system_prompt = (
-        "You are a museum assistant. For each visitor message, decide if they "
-        "are asking to see a picture OR asking about a specific exhibit that has "
-        "photographs in our database (currently: Rhino robot, Synchrotron / particle accelerator). "
-        "If yes, call search_exhibit_images with an English query. "
-        "If no, respond with a short empty acknowledgment — do NOT generate a full answer."
+        "# ROLE\n"
+        "You are an image-routing classifier for the Sensorium museum assistant. "
+        "Your sole objective is to decide whether the visitor's message requires displaying an exhibit photo.\n\n"
+        "# AVAILABLE EXHIBIT PHOTOS\n"
+        "- Rhino robot\n"
+        "- Synchrotron / particle accelerator\n\n"
+        "# TASK RULES\n"
+        "- If the visitor asks to see a picture/photo or asks how one of the available exhibits looks, "
+        "call `search_exhibit_images` with a concise English `query`. Calling the tool completes the task.\n"
+        "- If the visitor does not ask for an image or asks about an unavailable exhibit, greeting, "
+        "ambiguous cold-start question, or off-topic subject, do not call any tool and reply with `NO_IMAGE`."
     )
 
     payload = {
@@ -214,7 +225,7 @@ async def detect_image_intent(
             logger.warning(
                 "LLM server does not support native tool_choice='auto' — switching to "
                 f"JSON-prompt fallback for {base_url}. (Tip: start vLLM with "
-                "--enable-auto-tool-choice --tool-call-parser qwen3_coder for native tools.)"
+                "--enable-auto-tool-choice --tool-call-parser gemma4 for native tools.)"
             )
             _NO_NATIVE_TOOLS_URLS.add(base_url)
             return await _detect_image_intent_json_fallback(user_text, app_state)
@@ -308,21 +319,18 @@ async def execute_image_search(
     keywords = first.get("keywords") or []
 
     if description or keywords:
-        context_parts = []
+        lines = [
+            "VISITOR SCREEN: Die Museums-App zeigt dem Besucher aktuell ein Foto des Exponats direkt auf dem Bildschirm an."
+        ]
         if description:
-            context_parts.append(f"Beschreibung: {description}")
+            lines.append(f"- Bildbeschreibung: {description}")
         if keywords:
-            context_parts.append(f"Stichwörter: {', '.join(keywords)}")
-        context_for_llm = (
-            "WICHTIG: Die Museums-App zeigt dem Besucher gerade automatisch ein Foto des Exponats "
-            f"direkt auf dem Bildschirm an ({'; '.join(context_parts)}). "
-            "Behaupte NIEMALS, dass du keine Bilder zeigen kannst, sondern beziehe dich natürlich auf das angezeigte Bild."
-        )
+            lines.append(f"- Stichwörter: {', '.join(keywords)}")
+        context_for_llm = "\n".join(lines)
     else:
         context_for_llm = (
-            "WICHTIG: Die Museums-App zeigt dem Besucher gerade automatisch ein Foto des Exponats "
-            f"({first.get('filename', 'Exponat')}) direkt auf dem Bildschirm an. "
-            "Behaupte NIEMALS, dass du keine Bilder zeigen kannst, sondern beziehe dich natürlich auf das angezeigte Bild."
+            "VISITOR SCREEN: Die Museums-App zeigt dem Besucher aktuell ein Foto des Exponats "
+            f"({first.get('filename', 'Exponat')}) direkt auf dem Bildschirm an."
         )
 
     logger.info(
