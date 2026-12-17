@@ -3,17 +3,29 @@
 #
 #   docker compose -f docker-compose.gpu.yml up -d
 #
-# GPU layout (single-GPU NVIDIA setup, RTX 4090 24 GB):
-# - GPU 0 (LLM_GPU_ID=0 / STT_GPU_ID=0 / TTS_GPU_ID=0), RTX 4090 (24 GB):
-#     * vLLM LLM (nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB, ~4 GB weights, 0.41 util ≈ 9.8 GB)
-#     * vLLM STT (CohereLabs/cohere-transcribe-2.0-vllm, ~4-5 GB weights, 0.23 util ≈ 5.5 GB)
-#     * Qwen3-TTS (~5 GB)
-#     Combined: ~20.3 / 24 GB (leaves ~3.7 GB headroom for desktop/CUDA overhead).
+# GPU layout (single GPU 0: LLM_GPU_ID / STT_GPU_ID / TTS_GPU_ID = 0).
+# Defaults are for the museum's 32 GB RTX 4500 Blackwell:
+#     * vLLM LLM (nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16, ~15 GB BF16 weights, 0.56 ≈ 17.9 GB)
+#     * vLLM STT (CohereLabs/cohere-transcribe-2.0-vllm, 4.3 GB weights, 0.20 ≈ 6.4 GB)
+#     * Qwen3-TTS (~5 GB, not pre-allocated, grows with output length)
+#     Leaves ~2.7 GB for Unity/desktop. If Unity needs more: LLM_QUANTIZATION=fp8 and
+#     VLLM_GPU_MEM_UTIL=0.42 (FP8 weights ~11 GB).
+# On a 24 GB card (vago-cluster RTX 4090) BF16 doesn't fit; set in .env:
+#     LLM_QUANTIZATION=fp8  VLLM_GPU_MEM_UTIL=0.52  STT_GPU_MEM_UTIL=0.23
+# Start order: llm, then stt, then tts (healthchecks + depends_on). Each vLLM refuses to
+# start if its share isn't free, and two vLLMs profiling memory at once can collide.
 #   Embeddings and CLIP run on the CPU.
 #
-# The services share compose's default network and reach each other by service name
-# (http://llm:8001); each restarts on its own. Only the backend port (8888) is published,
-# on loopback. All state is under ./.stack/.
+# Networking: qdrant runs on Docker's default bridge; every other service shares qdrant's
+# network namespace (network_mode: service:qdrant) and reaches the others on localhost
+# (llm 8001, tts 8002, stt 8003, image_service 8000, qdrant 6333). No compose network is
+# created and no ipc: host is used, so the stack also runs in vago-cluster dev sessions,
+# whose Docker rules forbid both. Only the backend port (8888) is published, on loopback,
+# via qdrant (the namespace owner). Each service restarts on its own. All state is under
+# ./.stack/.
+#
+# labels dev-session=${RUN_NAME}: on vago-cluster, session cleanup removes containers with
+# this label. RUN_NAME is unset elsewhere, so the label is empty and harmless.
 #
 # HF_HUB_OFFLINE=1: models come from ./.stack/cache only (fill it with
 # scripts/download_models.py), so a restart never waits on the network.
@@ -21,25 +33,44 @@
 services:
   qdrant:
     image: qdrant/qdrant:v1.12.4
+    network_mode: bridge
+    ports:
+      - "127.0.0.1:8888:8888"  # backend's port, published here because backend shares this namespace
+      # Loopback only, on purpose: production is this machine alone, and the API has no auth.
+      # Don't bind an IP that may be missing at boot: the binding would fail and keep the
+      # backend down.
+    labels: ["dev-session=${RUN_NAME:-}"]
     volumes:
       - ./.stack/qdrant:/qdrant/storage
     restart: unless-stopped
 
   llm:
     image: vllm/vllm-openai:v0.32.0
-    # NVIDIA Nemotron-3.5-Bolt-E4B-4GB checkpoint (single-GPU RTX 4090 24 GB layout).
+    network_mode: service:qdrant
+    labels: ["dev-session=${RUN_NAME:-}"]
+    # NVIDIA Nemotron-3.5-Bolt-E4B, BF16 checkpoint (the -4GB repo is GGUF-only, which vLLM
+    # can't serve). Flags follow NVIDIA's vLLM recipe on the model card. LLM_QUANTIZATION=fp8
+    # quantizes the linear layers at load time (not covered by the card; test it).
     command: >
-      nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB
-      --served-model-name nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB
+      nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16
+      --served-model-name nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16
       --port 8001
+      --dtype bfloat16
+      ${LLM_QUANTIZATION:+--quantization ${LLM_QUANTIZATION:-}}
+      --limit-mm-per-prompt '{"image":0,"video":0,"audio":0}'
       --max-model-len 16384 --max-num-seqs 8
-      --gpu-memory-utilization ${VLLM_GPU_MEM_UTIL:-0.41}
+      --gpu-memory-utilization ${VLLM_GPU_MEM_UTIL:-0.56}
       --enable-auto-tool-choice
       --tool-call-parser gemma4
       --reasoning-parser gemma4
     environment:
       - HF_HUB_OFFLINE=1
     shm_size: 8gb
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 10s
+      start_period: 600s  # first start downloads nothing but compiles CUDA graphs
+      retries: 30
     volumes:
       - ./.stack/cache:/root/.cache
     deploy:
@@ -53,7 +84,16 @@ services:
 
   stt:
     image: vllm/vllm-openai:cohere-asr-v2
-    ipc: host
+    network_mode: service:qdrant
+    labels: ["dev-session=${RUN_NAME:-}"]
+    shm_size: 8gb  # replaces ipc: host, which vago-cluster's Docker rules deny
+    depends_on:
+      llm: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')"]
+      interval: 10s
+      start_period: 600s
+      retries: 30
     command:
       - CohereLabs/cohere-transcribe-2.0-vllm
       - --served-model-name
@@ -64,9 +104,9 @@ services:
       - --max-num-seqs
       - "${STT_MAX_NUM_SEQS:-64}"
       - --max-num-batched-tokens
-      - "16384"
+      - "${STT_MAX_NUM_BATCHED_TOKENS:-16384}"
       - --gpu-memory-utilization
-      - "${STT_GPU_MEM_UTIL:-0.23}"
+      - "${STT_GPU_MEM_UTIL:-0.20}"
       - --kernel-config
       - '{"ir_op_priority":{"rms_norm":["vllm_c","native"],"fused_add_rms_norm":["vllm_c","native"]}}'
       - --compilation-config
@@ -92,6 +132,10 @@ services:
   tts:
     image: sensorium-tts-service
     pull_policy: never         # built with plain `docker build`, see DEPLOY.md
+    network_mode: service:qdrant
+    labels: ["dev-session=${RUN_NAME:-}"]
+    depends_on:
+      stt: {condition: service_healthy}
     environment:
       - TTS_ENGINE=torch
       - TTS_DEVICE=cuda:0
@@ -114,26 +158,23 @@ services:
   backend:
     image: sensorium-backend
     pull_policy: never
-    ports:
-      - "127.0.0.1:8888:8888"  # for Unity and browsers on this machine
-      # Loopback only, on purpose: production is this machine alone, and the API has no auth.
-      # Don't bind an IP that may be missing at boot: the binding would fail and keep the
-      # backend down.
+    network_mode: service:qdrant  # port 8888 is published on qdrant
+    labels: ["dev-session=${RUN_NAME:-}"]
     # No env_file: env.example is for the external-LLM setup, and its LLM key and RunPod
     # URLs would leak into this stack. Everything is set here.
     environment:
-      - QDRANT_URL=http://qdrant:6333
-      - IMAGE_SERVICE_URL=http://image_service:8000
-      - LLM_API_URL=http://llm:8001
+      - QDRANT_URL=http://localhost:6333
+      - IMAGE_SERVICE_URL=http://localhost:8000
+      - LLM_API_URL=http://localhost:8001
       # - MODEL_NAME=llm
-      - MODEL_NAME=nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB
+      - MODEL_NAME=nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16
       - LLM_MAX_TOKENS=150
       - STT_BACKEND=remote
-      - STT_API_URL=http://stt:8003
+      - STT_API_URL=http://localhost:8003
       - STT_MODEL=cohere
       - STT_RESPONSE_FORMAT=json
       - TTS_BACKEND=remote
-      - TTS_API_URL=http://tts:8002
+      - TTS_API_URL=http://localhost:8002
       - TTS_MODEL=qwen3-tts
       - TTS_DEFAULT_VOICE=${TTS_VOICE:-children_voice}
       - HOST=0.0.0.0
@@ -150,8 +191,10 @@ services:
   image_service:
     image: sensorium-image-service
     pull_policy: never
+    network_mode: service:qdrant
+    labels: ["dev-session=${RUN_NAME:-}"]
     environment:
-      - QDRANT_URL=http://qdrant:6333
+      - QDRANT_URL=http://localhost:6333
       - HF_HUB_OFFLINE=1
     volumes:
       - ./.stack/cache:/root/.cache

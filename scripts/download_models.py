@@ -14,7 +14,7 @@ from huggingface_hub import snapshot_download
 MODELS = [
     # "cyankiwi/Qwen3.8-27B-AWQ-INT4",                       # legacy llm (vLLM)
     # "google/gemma-4-12B-it-qat-w4a16-ct",                  # legacy llm (vLLM, dual-GPU)
-    "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",               # llm (vLLM, NVIDIA CUDA)
+    "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",              # llm (vLLM, NVIDIA CUDA)
     "CohereLabs/cohere-transcribe-2.0-vllm",                 # stt (vLLM, NVIDIA CUDA)
     "Qwen/Qwen3-TTS-12Hz-1.7B-Base",                         # tts
     "Qwen/Qwen3-Embedding-0.6B",                             # backend: RAG embeddings
